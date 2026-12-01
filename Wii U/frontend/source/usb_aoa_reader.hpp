@@ -142,6 +142,17 @@ public:
     const std::string& DeviceName() const { return deviceName_; }
     const std::string& LastError() const { return lastErr_; }
 
+    bool CheckAlive() {
+        if (!connected_) return false;
+        std::string model;
+        if (PingDevice(model, 1000)) {
+            if (!model.empty()) deviceName_ = model;
+            return true;
+        }
+        Disconnect();
+        return false;
+    }
+
     void Disconnect() {
         if (ifAcquired_ && uhsOpened_) {
             UhsReleaseInterface(&uhsHandle_, ifHandle_, false);
@@ -236,7 +247,18 @@ public:
 
         std::vector<uint8_t> respPayload;
         uint32_t status = 0;
-        if (!ExchangeCommand(kCmdListPkgs, nullptr, 0, respPayload, status, 6000) || status != 0) {
+        bool listOk = false;
+        for (int attempt = 0; attempt < 2 && !listOk; ++attempt) {
+            if (attempt > 0) {
+                std::string dummy;
+                PingDevice(dummy, 2000);
+                OSSleepTicks(OSMillisecondsToTicks(150));
+            }
+            if (ExchangeCommand(kCmdListPkgs, nullptr, 0, respPayload, status, 15000) && status == 0) {
+                listOk = true;
+            }
+        }
+        if (!listOk) {
             outDiag = lastErr_.empty()
                 ? "Acepta el permiso USB en tu Android y pulsa [Y]."
                 : lastErr_;
@@ -425,7 +447,7 @@ private:
                         SendAoaString(prof.if_handle, 0, "El Diuca") &&
                         SendAoaString(prof.if_handle, 1, "Wii U Transfer Tools") &&
                         SendAoaString(prof.if_handle, 2, "Instalador USB directo de juegos Wii U") &&
-                        SendAoaString(prof.if_handle, 3, "2.0.3") &&
+                        SendAoaString(prof.if_handle, 3, "2.0.5") &&
                         SendAoaString(prof.if_handle, 4, "https://github.com/supermafari007/WiiU-Transfer-Tools") &&
                         SendAoaString(prof.if_handle, 5, "WIIU-TT-001");
 

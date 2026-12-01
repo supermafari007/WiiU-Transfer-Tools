@@ -71,11 +71,11 @@ import java.util.zip.ZipInputStream;
  */
 public class MainActivity extends Activity {
 
-    public static final String APP_VERSION = "2.0.4";
+    public static final String APP_VERSION = "2.0.5";
     public static final String GITHUB_REPO_URL = "https://github.com/supermafari007/WiiU-Transfer-Tools";
     public static final String VERSION_JSON_URL = "https://raw.githubusercontent.com/supermafari007/WiiU-Transfer-Tools/main/version.json";
-    public static final String DEFAULT_APK_URL = "https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.4/WiiU_Transfer_Tools_Android.apk";
-    public static final String DEFAULT_WUHB_URL = "https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.4/WiiU_Transfer.wuhb";
+    public static final String DEFAULT_APK_URL = "https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.5/WiiU_Transfer_Tools_Android.apk";
+    public static final String DEFAULT_WUHB_URL = "https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.5/WiiU_Transfer.wuhb";
 
     // Paleta Oscura Oficial Wii U Transfer Tools
     private static final int COL_BG        = Color.parseColor("#0F141B");
@@ -109,6 +109,7 @@ public class MainActivity extends Activity {
     private UsbAoaServer aoaServer;
     private String aoaStatusMsg = "";
     private WifiManager.WifiLock wifiLock;
+    private WifiManager.MulticastLock multicastLock;
     private PowerManager.WakeLock wakeLock;
 
     private boolean isUsbMtpTab = true;
@@ -311,7 +312,15 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        Intent stickyUsb = registerReceiver(usbStateReceiver, new IntentFilter(ACTION_USB_STATE));
+        Intent stickyUsb = null;
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                stickyUsb = registerReceiver(usbStateReceiver, new IntentFilter(ACTION_USB_STATE), Context.RECEIVER_EXPORTED);
+            } else {
+                stickyUsb = registerReceiver(usbStateReceiver, new IntentFilter(ACTION_USB_STATE));
+            }
+        } catch (Exception ignored) {
+        }
         if (stickyUsb != null) {
             usbDataConnected = stickyUsb.getBooleanExtra("connected", false);
             usbConfigured = stickyUsb.getBooleanExtra("configured", false);
@@ -375,6 +384,7 @@ public class MainActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(COL_BG);
+        root.setFitsSystemWindows(true);
 
         // 1. HEADER OSCURO CON ACENTO CYAN + BOTÓN "i Info"
         LinearLayout header = new LinearLayout(this);
@@ -1305,18 +1315,26 @@ public class MainActivity extends Activity {
 
     private void acquireNetworkLocks() {
         try {
-            if (wifiLock == null) {
-                WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
-                if (wm != null) {
+            WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if (wm != null) {
+                if (wifiLock == null) {
                     int mode = (Build.VERSION.SDK_INT >= 29)
                             ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY
                             : WifiManager.WIFI_MODE_FULL_HIGH_PERF;
                     wifiLock = wm.createWifiLock(mode, "WiiUTransfer:WifiPerf");
                     wifiLock.setReferenceCounted(false);
                 }
-            }
-            if (wifiLock != null && !wifiLock.isHeld()) {
-                wifiLock.acquire();
+                if (!wifiLock.isHeld()) {
+                    wifiLock.acquire();
+                }
+                // Imprescindible en Android 10-16 para recibir broadcasts UDP (NETFSA_DISCOVER) de la Wii U
+                if (multicastLock == null) {
+                    multicastLock = wm.createMulticastLock("WiiUTransfer:UdpDiscovery");
+                    multicastLock.setReferenceCounted(false);
+                }
+                if (!multicastLock.isHeld()) {
+                    multicastLock.acquire();
+                }
             }
         } catch (Exception ignored) {
         }
@@ -1336,6 +1354,10 @@ public class MainActivity extends Activity {
     }
 
     private void releaseNetworkLocks() {
+        try {
+            if (multicastLock != null && multicastLock.isHeld()) multicastLock.release();
+        } catch (Exception ignored) {
+        }
         try {
             if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
         } catch (Exception ignored) {

@@ -442,6 +442,44 @@ public:
         DrawText(x + (w - tw) / 2, y + (h - th) / 2, s, col, fontId, 0);
     }
 
+    void DrawSdCardIcon(int x, int y, uint32_t col) {
+        FillRoundedRect(x + 8, y + 4, 48, 56, 6, col);
+        FillRect(x + 8, y + 4, 14, 14, COL_BOX_SOFT);
+        for (int i = 0; i < 4; ++i) {
+            FillRect(x + 24 + i * 7, y + 10, 4, 13, COL_BOX_SOFT);
+        }
+        DrawTextCentered(x + 8, y + 30, 48, 24, "SD", COL_BOX_SOFT, FontId::Small);
+    }
+
+    void DrawUsbDriveIcon(int x, int y, uint32_t col) {
+        FillRoundedRect(x + 18, y + 4, 28, 18, 3, COL_CYAN_SUB);
+        FillRect(x + 23, y + 9, 6, 7, COL_BOX_SOFT);
+        FillRect(x + 35, y + 9, 6, 7, COL_BOX_SOFT);
+        FillRoundedRect(x + 10, y + 20, 44, 40, 8, col);
+        FillRoundedRect(x + 24, y + 32, 16, 16, 4, COL_BOX_SOFT);
+    }
+
+    void DrawAndroidIcon(int x, int y, uint32_t col) {
+        FillRoundedRect(x + 12, y + 4, 40, 56, 8, col);
+        FillRoundedRect(x + 17, y + 12, 30, 36, 3, COL_BOX_SOFT);
+        FillRoundedRect(x + 28, y + 51, 8, 5, 2, COL_BOX_SOFT);
+        FillRoundedRect(x + 24, y + 24, 16, 12, 5, col);
+    }
+
+    void DrawWifiIcon(int x, int y, uint32_t col) {
+        int cx = x + 32;
+        int cy = y + 46;
+        for (int rad : {14, 24, 34}) {
+            for (int deg = -48; deg <= 48; deg += 2) {
+                float a = static_cast<float>(deg) * 3.14159265f / 180.0f;
+                int px = cx + static_cast<int>(std::sin(a) * rad);
+                int py = cy - static_cast<int>(std::cos(a) * rad);
+                FillRect(px - 2, py - 2, 5, 5, col);
+            }
+        }
+        FillRoundedRect(cx - 5, cy - 5, 10, 10, 5, col);
+    }
+
     static std::string FormatBytes(uint64_t bytes) {
         char buf[32];
         if (bytes < 1024ULL) {

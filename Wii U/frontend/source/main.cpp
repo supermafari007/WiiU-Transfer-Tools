@@ -63,7 +63,7 @@ constexpr uint32_t SOMEMOPT_BUF_SIZE = 0x200000;        // 2 MB para pool TCP ns
 constexpr uint32_t SOMEMOPT_STACK_SZ = 16 * 1024;
 constexpr uint32_t WRITER_STACK_SIZE = 32 * 1024;
 constexpr uint32_t UI_REFRESH_MS     = 450;
-constexpr const char* APP_VERSION_STR = "v2.0.4";
+constexpr const char* APP_VERSION_STR = "v2.0.5";
 
 wutaudio::AudioManager* gAudioMgr = nullptr;
 
@@ -140,19 +140,125 @@ struct RemoteFile {
     uint64_t size = 0;
 };
 
+struct SdPkg {
+    std::string name;
+    std::string fsPath;  // fs:/vol/external01/install/MiJuego
+    std::string mcpPath; // /vol/external01/install/MiJuego
+    uint64_t totalBytes = 0;
+    int fileCount = 0;
+    bool marked = false;
+};
+
+enum class ScreenMode {
+    HomeSelector = 0,
+    ModeView     = 1,
+    IpKeypad     = 2
+};
+
 enum class TransferMode {
     NetFsaMocha  = 0,
     DirectSyncSd = 1
 };
 
 enum class PkgSource {
-    NetworkPc  = 0,
+    SdCard     = 0,
     UsbFat     = 1,
-    AndroidMtp = 2
+    AndroidMtp = 2,
+    NetworkPc  = 3
 };
 
+// =========================================================================
+// Proteccion estricta anti-brick: lista blanca de Title IDs permitidos.
+// Bloquea CUALQUIER titulo/archivo/ticket del sistema de Wii U.
+// Permitidos unicamente:
+//   0x00050000 - Juegos Wii U, Homebrew, Ports de 3DS, VC, eShop
+//   0x0005000E - Updates / Actualizaciones de juegos
+//   0x0005000C - DLC / Contenido descargable de juegos
+//   0x00050002 - Demos de juegos
+// Bloqueados siempre:
+//   0x00050010 (System Apps), 0x0005001B (System Data), 0x00050030 (Applets),
+//   0x00000001 / 0x00050001 / IOSU / vWii / Firmware.
+// =========================================================================
+inline bool IsAllowedTitleId(uint64_t tid) {
+    uint32_t hi = static_cast<uint32_t>((tid >> 32) & 0xFFFFFFFFULL);
+    return hi == 0x00050000u ||
+           hi == 0x0005000Eu ||
+           hi == 0x0005000Cu ||
+           hi == 0x00050002u;
+}
+
+inline uint64_t Rd64BE(const uint8_t* p) {
+    return (static_cast<uint64_t>(p[0]) << 56) |
+           (static_cast<uint64_t>(p[1]) << 48) |
+           (static_cast<uint64_t>(p[2]) << 40) |
+           (static_cast<uint64_t>(p[3]) << 32) |
+           (static_cast<uint64_t>(p[4]) << 24) |
+           (static_cast<uint64_t>(p[5]) << 16) |
+           (static_cast<uint64_t>(p[6]) << 8)  |
+           static_cast<uint64_t>(p[7]);
+}
+
+bool ValidateTmdFileSafety(const std::string& dirPath,
+                           bool useFsa,
+                           FSAClientHandle fsa,
+                           uint64_t& outTid,
+                           std::string& outErr) {
+    outTid = 0;
+    outErr.clear();
+    std::string tmdPath = dirPath + "/title.tmd";
+    uint8_t buf[0x1A0]{};
+    size_t got = 0;
+
+    if (useFsa && fsa >= 0) {
+        FSAFileHandle fh = 0;
+        if (FSAOpenFileEx(fsa, tmdPath.c_str(), "rb", static_cast<FSMode>(0x666),
+                          FS_OPEN_FLAG_NONE, 0, &fh) < 0) {
+            outErr = wutlang::Tr("Bloqueado: no se encontro title.tmd valido.",
+                                 "Blocked: valid title.tmd not found.");
+            return false;
+        }
+        int32_t rd = FSAReadFile(fsa, buf, 1, sizeof(buf), fh, 0);
+        FSACloseFile(fsa, fh);
+        if (rd > 0) got = static_cast<size_t>(rd);
+    } else {
+        FILE* fp = std::fopen(tmdPath.c_str(), "rb");
+        if (!fp) {
+            outErr = wutlang::Tr("Bloqueado: no se encontro title.tmd valido.",
+                                 "Blocked: valid title.tmd not found.");
+            return false;
+        }
+        got = std::fread(buf, 1, sizeof(buf), fp);
+        std::fclose(fp);
+    }
+
+    if (got < 0x194) {
+        outErr = wutlang::Tr("Bloqueado: title.tmd corrupto o incompleto.",
+                             "Blocked: corrupt or incomplete title.tmd.");
+        return false;
+    }
+
+    outTid = Rd64BE(buf + 0x18C);
+    if (!IsAllowedTitleId(outTid)) {
+        char ebuf[112];
+        std::snprintf(ebuf, sizeof(ebuf),
+                      wutlang::Tr("BLOQUEADO: Titulo del sistema no permitido (%08X)",
+                                  "BLOCKED: System title not allowed (%08X)"),
+                      static_cast<unsigned>((outTid >> 32) & 0xFFFFFFFFULL));
+        outErr = ebuf;
+        return false;
+    }
+    return true;
+}
+
 struct AppState {
-    PkgSource source = PkgSource::UsbFat;
+    ScreenMode screen = ScreenMode::HomeSelector;
+    int homeIdx = 0; // 0=SD, 1=USB, 2=Android, 3=Red
+    std::string ipEditBuf;
+    int ipKeyIdx = 0;
+
+    PkgSource source = PkgSource::SdCard;
+
+    std::vector<SdPkg> sdPkgs;
 
     bool connected = false;
     std::string serverIp;
@@ -199,30 +305,35 @@ struct AppState {
     bool statusIsSuccess = false;
 
     int ActivePkgCount() const {
+        if (source == PkgSource::SdCard) return static_cast<int>(sdPkgs.size());
         if (source == PkgSource::UsbFat) return static_cast<int>(usbPkgs.size());
         if (source == PkgSource::AndroidMtp) return static_cast<int>(mtpPkgs.size());
         return static_cast<int>(pkgs.size());
     }
 
     bool ActiveSourceConnected() const {
+        if (source == PkgSource::SdCard) return sdMounted;
         if (source == PkgSource::UsbFat) return usbFatConnected;
         if (source == PkgSource::AndroidMtp) return mtpConnected;
         return connected;
     }
 
     const std::string& PkgName(int idx) const {
+        if (source == PkgSource::SdCard) return sdPkgs[idx].name;
         if (source == PkgSource::UsbFat) return usbPkgs[idx].name;
         if (source == PkgSource::AndroidMtp) return mtpPkgs[idx].name;
         return pkgs[idx].name;
     }
 
     int PkgFileCount(int idx) const {
+        if (source == PkgSource::SdCard) return sdPkgs[idx].fileCount;
         if (source == PkgSource::UsbFat) return static_cast<int>(usbPkgs[idx].files.size());
         if (source == PkgSource::AndroidMtp) return static_cast<int>(mtpPkgs[idx].files.size());
         return pkgs[idx].fileCount;
     }
 
     uint64_t PkgTotalBytes(int idx) const {
+        if (source == PkgSource::SdCard) return sdPkgs[idx].totalBytes;
         if (source == PkgSource::UsbFat) return usbPkgs[idx].totalBytes;
         if (source == PkgSource::AndroidMtp) return mtpPkgs[idx].totalBytes;
         return pkgs[idx].totalBytes;
@@ -230,6 +341,7 @@ struct AppState {
 
     bool IsMarked(int idx) const {
         if (idx < 0 || idx >= ActivePkgCount()) return false;
+        if (source == PkgSource::SdCard) return sdPkgs[idx].marked;
         if (source == PkgSource::UsbFat) return usbPkgs[idx].marked;
         if (source == PkgSource::AndroidMtp) return mtpPkgs[idx].marked;
         return pkgs[idx].marked;
@@ -237,7 +349,8 @@ struct AppState {
 
     void SetMarked(int idx, bool v) {
         if (idx < 0 || idx >= ActivePkgCount()) return;
-        if (source == PkgSource::UsbFat) usbPkgs[idx].marked = v;
+        if (source == PkgSource::SdCard) sdPkgs[idx].marked = v;
+        else if (source == PkgSource::UsbFat) usbPkgs[idx].marked = v;
         else if (source == PkgSource::AndroidMtp) mtpPkgs[idx].marked = v;
         else pkgs[idx].marked = v;
     }
@@ -1031,6 +1144,102 @@ void ShutdownMochaFsa(AppState& st) {
     st.mochaUnlocked = false;
 }
 
+bool ScanSdPackages(AppState& st) {
+    st.sdPkgs.clear();
+    UpdateAllFreeSpace(st);
+    if (!st.sdMounted) {
+        st.statusIsError = true;
+        st.statusIsSuccess = false;
+        st.statusLine = wutlang::Tr("Tarjeta SD no detectada.", "SD Card not detected.");
+        st.subStatusLine = wutlang::Tr("Inserta la tarjeta SD con carpetas WUP en /install/.",
+                                       "Insert the SD card with WUP folders in /install/.");
+        return false;
+    }
+
+    struct SdRootPair {
+        const char* fsDir;
+        const char* mcpDir;
+    };
+    const SdRootPair roots[] = {
+        {"fs:/vol/external01/install", "/vol/external01/install"},
+        {"fs:/vol/external01/wiiu/install", "/vol/external01/wiiu/install"}
+    };
+
+    int blockedSysCount = 0;
+    for (const auto& r : roots) {
+        DIR* dir = opendir(r.fsDir);
+        if (!dir) continue;
+        struct dirent* ent = nullptr;
+        while ((ent = readdir(dir)) != nullptr) {
+            if (ent->d_name[0] == '.') continue;
+            if (std::strcmp(ent->d_name, "_wiiu_transfer_tmp") == 0) continue;
+            std::string fullFs = std::string(r.fsDir) + "/" + ent->d_name;
+            struct stat sbuf{};
+            if (stat(fullFs.c_str(), &sbuf) != 0 || !S_ISDIR(sbuf.st_mode)) continue;
+
+            // Verificar title.tmd + proteccion anti-brick
+            uint64_t tid = 0;
+            std::string secErr;
+            if (!ValidateTmdFileSafety(fullFs, false, -1, tid, secErr)) {
+                // Si tiene title.tmd pero es de sistema, contabilizar como bloqueado
+                std::string tmdChk = fullFs + "/title.tmd";
+                struct stat ts{};
+                if (stat(tmdChk.c_str(), &ts) == 0) ++blockedSysCount;
+                continue;
+            }
+
+            uint64_t totalB = 0;
+            int fCnt = 0;
+            DIR* sub = opendir(fullFs.c_str());
+            if (sub) {
+                struct dirent* se = nullptr;
+                while ((se = readdir(sub)) != nullptr) {
+                    if (se->d_name[0] == '.') continue;
+                    std::string fp = fullFs + "/" + se->d_name;
+                    struct stat fsb{};
+                    if (stat(fp.c_str(), &fsb) == 0 && S_ISREG(fsb.st_mode)) {
+                        totalB += static_cast<uint64_t>(fsb.st_size);
+                        ++fCnt;
+                    }
+                }
+                closedir(sub);
+            }
+            if (fCnt == 0) continue;
+
+            SdPkg p;
+            p.name = ent->d_name;
+            p.fsPath = fullFs;
+            p.mcpPath = std::string(r.mcpDir) + "/" + ent->d_name;
+            p.totalBytes = totalB;
+            p.fileCount = fCnt;
+            st.sdPkgs.push_back(std::move(p));
+        }
+        closedir(dir);
+    }
+
+    std::sort(st.sdPkgs.begin(), st.sdPkgs.end(), [](const SdPkg& a, const SdPkg& b) {
+        return a.name < b.name;
+    });
+    st.selectedIdx = 0;
+    st.scrollOffset = 0;
+    st.statusIsError = false;
+    st.statusIsSuccess = !st.sdPkgs.empty();
+
+    if (st.sdPkgs.empty()) {
+        st.statusLine = wutlang::Tr("No hay juegos en SD:/install/", "No games found in SD:/install/");
+        st.subStatusLine = blockedSysCount > 0
+            ? wutlang::Tr("Se ocultaron titulos del sistema por seguridad.",
+                          "System titles were hidden for safety.")
+            : wutlang::Tr("Copia tus carpetas WUP en SD:/install/ y pulsa [Y].",
+                          "Copy your WUP folders into SD:/install/ and press [Y].");
+    } else {
+        st.statusLine = wutlang::Tr("Tarjeta SD lista (SD:/install/)", "SD Card ready (SD:/install/)");
+        st.subStatusLine = std::to_string(st.sdPkgs.size()) +
+                           wutlang::Tr(" juego(s) listo(s) para instalar.", " game(s) ready to install.");
+    }
+    return true;
+}
+
 bool ScanAndroidMtp(AppState& st) {
     st.mtpDev.Disconnect();
     st.mtpPkgs.clear();
@@ -1256,6 +1465,16 @@ bool TryReadFixedIp(std::string& outIp) {
     return true;
 }
 
+bool SaveFixedIp(const std::string& ip) {
+    EnsureDirRecursive("fs:/vol/external01/wiiu/apps/WiiU_Transfer");
+    FILE* fp = std::fopen(SERVER_IP_CFG, "wb");
+    if (!fp) return false;
+    std::fwrite(ip.data(), 1, ip.size(), fp);
+    std::fwrite("\n", 1, 1, fp);
+    std::fclose(fp);
+    return true;
+}
+
 bool DiscoverServer(AppState& st) {
     st.connected = false;
     st.serverIp.clear();
@@ -1442,61 +1661,251 @@ bool CollectRemoteFilesRecursive(int sock,
     return true;
 }
 
-void DrawUI(wutui::UiCanvas& ui, const AppState& st) {
+void DrawHomeUI(wutui::UiCanvas& ui, const AppState& st) {
     ui.Clear(wutui::COL_BG);
-    bool fromUsb = (st.source == PkgSource::UsbFat);
-    bool fromMtp = (st.source == PkgSource::AndroidMtp);
-    bool isUsbMode = (fromUsb || fromMtp);
-    int pkgCount = st.ActivePkgCount();
-    int markedCount = st.MarkedCount();
 
-    // 1. Header Oscuro con acento Cyan (0..96)
+    // 1. Header
     ui.FillRect(0, 0, wutui::LOGICAL_W, 96, wutui::COL_HEADER);
     ui.FillRect(0, 94, wutui::LOGICAL_W, 2, wutui::COL_CYAN);
     ui.DrawGamepadIcon(28, 10);
     ui.DrawText(146, 16, "Wii U Transfer Tools", wutui::COL_WHITE, wutui::FontId::Header);
-    ui.DrawText(146, 58, wutlang::Tr("por El Diuca  *  Ver. 2.0.4", "by El Diuca  *  Ver. 2.0.4"),
-                wutui::COL_CYAN_SUB, wutui::FontId::Body, 354);
+    ui.DrawText(146, 58, wutlang::Tr("por El Diuca  *  Ver. 2.0.5", "by El Diuca  *  Ver. 2.0.5"),
+                wutui::COL_CYAN_SUB, wutui::FontId::Body, 400);
 
-    // Selector simplificado de 2 pestañas [X]: Modo USB | Modo Red (x=508..808)
-    ui.FillRoundedRect(508, 24, 300, 48, 24, wutui::COL_PILL_OFF);
-    int segX = isUsbMode ? 512 : 660;
-    ui.FillRoundedRect(segX, 28, 144, 40, 20, wutui::COL_CYAN);
-    ui.DrawTextCentered(512, 28, 144, 40, wutlang::Tr("Modo USB", "USB Mode"),
-                        isUsbMode ? wutui::COL_WHITE : wutui::COL_CYAN_SUB, wutui::FontId::Body);
-    ui.DrawTextCentered(660, 28, 144, 40, wutlang::Tr("Modo Red", "Net Mode"),
-                        !isUsbMode ? wutui::COL_WHITE : wutui::COL_CYAN_SUB, wutui::FontId::Body);
-
-    // Botón de Música [R-Stick] o táctil (x=818..932)
+    // Musica [R-Stick] (x=810..936)
     bool musicOn = (gAudioMgr != nullptr) && !gAudioMgr->IsMuted();
-    ui.FillRoundedRect(818, 24, 114, 48, 24, musicOn ? wutui::COL_PILL_OFF : wutui::COL_RED_DARK);
-    ui.DrawRoundedOutline(818, 24, 114, 48, 24, 2, musicOn ? wutui::COL_CYAN : wutui::COL_RED);
-    ui.DrawTextCentered(818, 24, 114, 48,
+    ui.FillRoundedRect(810, 24, 126, 48, 24, musicOn ? wutui::COL_PILL_OFF : wutui::COL_RED_DARK);
+    ui.DrawRoundedOutline(810, 24, 126, 48, 24, 2, musicOn ? wutui::COL_CYAN : wutui::COL_RED);
+    ui.DrawTextCentered(810, 24, 126, 48,
                         musicOn ? wutlang::Tr("Musica: SI", "Music: ON")
                                 : wutlang::Tr("Musica: NO", "Music: OFF"),
                         wutui::COL_WHITE, wutui::FontId::Small);
 
-    // Botón sutil de Idioma [L-Stick] o táctil (x=940..1028)
-    ui.FillRoundedRect(940, 24, 88, 48, 24, wutui::COL_PILL_OFF);
-    ui.DrawRoundedOutline(940, 24, 88, 48, 24, 2, wutui::COL_CYAN);
-    ui.DrawTextCentered(940, 24, 88, 48, wutlang::IsEnglish() ? "EN | es" : "ES | en",
+    // Idioma [L-Stick] (x=946..1040)
+    ui.FillRoundedRect(946, 24, 94, 48, 24, wutui::COL_PILL_OFF);
+    ui.DrawRoundedOutline(946, 24, 94, 48, 24, 2, wutui::COL_CYAN);
+    ui.DrawTextCentered(946, 24, 94, 48, wutlang::IsEnglish() ? "EN | es" : "ES | en",
                         wutui::COL_CYAN_DK, wutui::FontId::Small);
 
-    // Píldora de estado derecha (x=1036..1256)
-    const int px = 1036;
-    const int pw = 220;
-    if (isUsbMode) {
+    // Espacio libre rapido (x=1050..1256)
+    std::string spBadge = st.mochaUnlocked
+        ? (st.usbAvailable
+            ? ("USB: " + wutui::UiCanvas::FormatBytes(st.usbFreeBytes))
+            : ("NAND: " + wutui::UiCanvas::FormatBytes(st.nandFreeBytes)))
+        : ("SD: " + wutui::UiCanvas::FormatBytes(st.sdFreeBytes));
+    ui.FillRoundedRect(1050, 24, 206, 48, 24, wutui::COL_GREEN);
+    ui.DrawTextCentered(1050, 24, 206, 48, spBadge, wutui::COL_WHITE, wutui::FontId::Small);
+
+    // 2. Titulo central
+    ui.DrawTextCentered(0, 110, wutui::LOGICAL_W, 38,
+                        wutlang::Tr("Elige desde donde quieres instalar tus juegos",
+                                    "Choose where to install your games from"),
+                        wutui::COL_WHITE, wutui::FontId::Header);
+    ui.DrawTextCentered(0, 152, wutui::LOGICAL_W, 28,
+                        wutlang::Tr("Usa la cruceta [D-Pad] + [A] o toca una opcion en el GamePad",
+                                    "Use [D-Pad] + [A] or tap any option on the GamePad"),
+                        wutui::COL_MUTED, wutui::FontId::Body);
+
+    // 3. Cuadricula 2x2 de los 4 modos
+    struct ModeCardDef {
+        int x, y;
+        const char* titleEs;
+        const char* titleEn;
+        const char* subEs;
+        const char* subEn;
+        const char* descEs;
+        const char* descEn;
+    };
+    const ModeCardDef cards[4] = {
+        {64,  198, "Modo SD",      "SD Mode",
+                   "Tarjeta SD (como WUP Installer GX2)", "SD Card (like WUP Installer GX2)",
+                   "Lee carpetas WUP en SD:/install/ e instala a USB o Consola.", "Reads WUP folders in SD:/install/ and installs to USB or NAND."},
+        {656, 198, "Modo USB",     "USB Mode",
+                   "Memoria USB (exFAT / FAT32 / NTFS / FAT)", "USB Drive (exFAT / FAT32 / NTFS / FAT)",
+                   "Conecta tu Memoria USB frontal. Sin usar espacio en tu SD.", "Plug your USB Drive into front USB. Zero SD space needed."},
+        {64,  424, "Modo Android", "Android Mode",
+                   "Cable USB directo (AOA) sin Depuracion", "Direct USB Cable (AOA), no Debugging",
+                   "Conecta tu Android por cable USB y transfiere directo.", "Plug your Android via USB cable and transfer directly."},
+        {656, 424, "Modo Red",     "Network Mode",
+                   "Wi-Fi / LAN desde PC Windows o Android", "Wi-Fi / LAN from Windows PC or Android",
+                   "Deteccion automatica o ingreso de IP Manual en pantalla.", "Auto-discovery or on-screen Manual IP entry."}
+    };
+
+    for (int i = 0; i < 4; ++i) {
+        const auto& c = cards[i];
+        bool sel = (st.homeIdx == i);
+        ui.FillRoundedRect(c.x, c.y, 560, 206, 20, sel ? wutui::COL_CYAN_LT : wutui::COL_CARD);
+        ui.DrawRoundedOutline(c.x, c.y, 560, 206, 20, sel ? 3 : 2, sel ? wutui::COL_CYAN : wutui::COL_BORDER);
+
+        // Caja icono
+        ui.FillRoundedRect(c.x + 26, c.y + 30, 88, 88, 16, wutui::COL_BOX_SOFT);
+        ui.DrawRoundedOutline(c.x + 26, c.y + 30, 88, 88, 16, 2, sel ? wutui::COL_CYAN : wutui::COL_BORDER);
+        uint32_t icol = sel ? wutui::COL_CYAN_DK : wutui::COL_CYAN;
+        if (i == 0) ui.DrawSdCardIcon(c.x + 38, c.y + 42, icol);
+        else if (i == 1) ui.DrawUsbDriveIcon(c.x + 38, c.y + 42, icol);
+        else if (i == 2) ui.DrawAndroidIcon(c.x + 38, c.y + 42, icol);
+        else ui.DrawWifiIcon(c.x + 38, c.y + 42, icol);
+
+        ui.DrawText(c.x + 132, c.y + 30, wutlang::Tr(c.titleEs, c.titleEn), wutui::COL_WHITE, wutui::FontId::Header, 280);
+        ui.DrawText(c.x + 132, c.y + 74, wutlang::Tr(c.subEs, c.subEn),
+                    sel ? wutui::COL_CYAN_DK : wutui::COL_CYAN_SUB, wutui::FontId::Small, 405);
+        ui.DrawText(c.x + 26, c.y + 144, wutlang::Tr(c.descEs, c.descEn),
+                    sel ? wutui::COL_TEXT : wutui::COL_MUTED, wutui::FontId::Small, 508);
+
+        if (sel) {
+            ui.FillRoundedRect(c.x + 420, c.y + 30, 116, 36, 18, wutui::COL_CYAN);
+            ui.DrawTextCentered(c.x + 420, c.y + 30, 116, 36, wutlang::Tr("Entrar [A]", "Open [A]"),
+                                wutui::COL_WHITE, wutui::FontId::Small);
+        }
+    }
+
+    // 4. Footer
+    ui.FillRect(0, 668, wutui::LOGICAL_W, 52, wutui::COL_FOOTER);
+    ui.DrawTextCentered(0, 668, wutui::LOGICAL_W, 52,
+                        wutlang::Tr("[Cruceta] Elegir modo   |   [A] o Tocar: Entrar   |   [L-Stick] Idioma   |   [R-Stick] Musica   |   [+] Salir",
+                                    "[D-Pad] Choose mode   |   [A] or Tap: Open   |   [L-Stick] Lang   |   [R-Stick] Music   |   [+] Exit"),
+                        wutui::COL_MUTED, wutui::FontId::Small);
+    ui.Present();
+}
+
+void DrawIpKeypadUI(wutui::UiCanvas& ui, const AppState& st) {
+    ui.Clear(wutui::COL_BG);
+    ui.FillRect(0, 0, wutui::LOGICAL_W, 96, wutui::COL_HEADER);
+    ui.FillRect(0, 94, wutui::LOGICAL_W, 2, wutui::COL_CYAN);
+    ui.DrawTextCentered(0, 0, wutui::LOGICAL_W, 94,
+                        wutlang::Tr("Ingresar IP Manual (PC o Android)", "Enter Manual IP (PC or Android)"),
+                        wutui::COL_WHITE, wutui::FontId::Header);
+
+    // Tarjeta centrada (x=340..940, y=120..638)
+    ui.FillRoundedRect(340, 120, 600, 518, 20, wutui::COL_CARD);
+    ui.DrawRoundedOutline(340, 120, 600, 518, 20, 2, wutui::COL_CYAN);
+
+    // Campo de texto IP
+    ui.FillRoundedRect(380, 148, 520, 64, 14, wutui::COL_BOX_SOFT);
+    ui.DrawRoundedOutline(380, 148, 520, 64, 14, 2, wutui::COL_CYAN);
+    std::string disp = st.ipEditBuf.empty() ? "192.168.1.100" : st.ipEditBuf;
+    ui.DrawTextCentered(380, 148, 520, 64, disp,
+                        st.ipEditBuf.empty() ? wutui::COL_MUTED : wutui::COL_WHITE, wutui::FontId::Header);
+
+    // Teclado 3x5 (indices 0..14)
+    const char* keys[15] = {
+        "1", "2", "3",
+        "4", "5", "6",
+        "7", "8", "9",
+        ".", "0", "DEL",
+        "CANCEL", "CLEAR", "OK"
+    };
+    for (int i = 0; i < 15; ++i) {
+        int r = i / 3;
+        int c = i % 3;
+        int kx = 380 + c * 178;
+        int ky = 232 + r * 76;
+        bool sel = (st.ipKeyIdx == i);
+        uint32_t bg = (i == 14) ? wutui::COL_GREEN
+                    : (i == 12 ? wutui::COL_RED_DARK : (sel ? wutui::COL_CYAN_LT : wutui::COL_BTN_OFF));
+        ui.FillRoundedRect(kx, ky, 164, 62, 12, bg);
+        ui.DrawRoundedOutline(kx, ky, 164, 62, 12, sel ? 3 : 1, sel ? wutui::COL_CYAN : wutui::COL_BORDER);
+        const char* lbl = keys[i];
+        if (i == 11) lbl = wutlang::Tr("Borrar", "Back");
+        else if (i == 12) lbl = wutlang::Tr("Cancelar [B]", "Cancel [B]");
+        else if (i == 13) lbl = wutlang::Tr("Limpiar", "Clear");
+        else if (i == 14) lbl = wutlang::Tr("Conectar", "Connect");
+        ui.DrawTextCentered(kx, ky, 164, 62, lbl, wutui::COL_WHITE, wutui::FontId::Body);
+    }
+
+    ui.FillRect(0, 668, wutui::LOGICAL_W, 52, wutui::COL_FOOTER);
+    ui.DrawTextCentered(0, 668, wutui::LOGICAL_W, 52,
+                        wutlang::Tr("Toca los numeros en el GamePad o usa [Cruceta] + [A]   |   [B] Volver",
+                                    "Tap numbers on GamePad or use [D-Pad] + [A]   |   [B] Back"),
+                        wutui::COL_MUTED, wutui::FontId::Small);
+    ui.Present();
+}
+
+void DrawUI(wutui::UiCanvas& ui, const AppState& st) {
+    if (st.screen == ScreenMode::HomeSelector) {
+        DrawHomeUI(ui, st);
+        return;
+    }
+    if (st.screen == ScreenMode::IpKeypad) {
+        DrawIpKeypadUI(ui, st);
+        return;
+    }
+
+    ui.Clear(wutui::COL_BG);
+    bool fromSd  = (st.source == PkgSource::SdCard);
+    bool fromUsb = (st.source == PkgSource::UsbFat);
+    bool fromMtp = (st.source == PkgSource::AndroidMtp);
+    bool fromNet = (st.source == PkgSource::NetworkPc);
+    int pkgCount = st.ActivePkgCount();
+    int markedCount = st.MarkedCount();
+
+    // 1. Header con boton "<- Cambiar Modo [B]" + Insignia del modo activo (0..96)
+    ui.FillRect(0, 0, wutui::LOGICAL_W, 96, wutui::COL_HEADER);
+    ui.FillRect(0, 94, wutui::LOGICAL_W, 2, wutui::COL_CYAN);
+
+    // Boton <- Cambiar Modo [B] (x=24..242)
+    ui.FillRoundedRect(24, 22, 218, 52, 24, st.installing ? wutui::COL_BTN_OFF : wutui::COL_CYAN_LT);
+    ui.DrawRoundedOutline(24, 22, 218, 52, 24, 2, st.installing ? wutui::COL_BORDER : wutui::COL_CYAN);
+    ui.DrawTextCentered(24, 22, 218, 52, wutlang::Tr("< Cambiar Modo [B]", "< Change Mode [B]"),
+                        st.installing ? wutui::COL_MUTED : wutui::COL_WHITE, wutui::FontId::Small);
+
+    // Badge del modo activo (x=254..414)
+    const char* modeBadge = fromSd
+        ? wutlang::Tr("Modo SD", "SD Mode")
+        : (fromUsb ? wutlang::Tr("Modo USB", "USB Mode")
+                   : (fromMtp ? wutlang::Tr("Modo Android", "Android Mode")
+                              : wutlang::Tr("Modo Red", "Net Mode")));
+    ui.FillRoundedRect(254, 22, 160, 52, 24, wutui::COL_CYAN);
+    ui.DrawTextCentered(254, 22, 160, 52, modeBadge, wutui::COL_WHITE, wutui::FontId::Body);
+
+    ui.DrawText(430, 18, "Wii U Transfer Tools", wutui::COL_WHITE, wutui::FontId::Title, 368);
+    const char* subModeHint = fromSd
+        ? "SD:/install/  *  Ver. 2.0.5"
+        : wutlang::Tr("por El Diuca  *  Ver. 2.0.5", "by El Diuca  *  Ver. 2.0.5");
+    ui.DrawText(430, 54, subModeHint, wutui::COL_CYAN_SUB, wutui::FontId::Small, 368);
+
+    // Boton de Musica [R-Stick] o tactil (x=810..936)
+    bool musicOn = (gAudioMgr != nullptr) && !gAudioMgr->IsMuted();
+    ui.FillRoundedRect(810, 24, 126, 48, 24, musicOn ? wutui::COL_PILL_OFF : wutui::COL_RED_DARK);
+    ui.DrawRoundedOutline(810, 24, 126, 48, 24, 2, musicOn ? wutui::COL_CYAN : wutui::COL_RED);
+    ui.DrawTextCentered(810, 24, 126, 48,
+                        musicOn ? wutlang::Tr("Musica: SI", "Music: ON")
+                                : wutlang::Tr("Musica: NO", "Music: OFF"),
+                        wutui::COL_WHITE, wutui::FontId::Small);
+
+    // Boton sutil de Idioma [L-Stick] o tactil (x=946..1040)
+    ui.FillRoundedRect(946, 24, 94, 48, 24, wutui::COL_PILL_OFF);
+    ui.DrawRoundedOutline(946, 24, 94, 48, 24, 2, wutui::COL_CYAN);
+    ui.DrawTextCentered(946, 24, 94, 48, wutlang::IsEnglish() ? "EN | es" : "ES | en",
+                        wutui::COL_CYAN_DK, wutui::FontId::Small);
+
+    // Pildora de estado derecha (x=1050..1256)
+    const int px = 1050;
+    const int pw = 206;
+    if (fromSd) {
+        ui.FillRoundedRect(px, 24, pw, 48, 24, st.sdMounted ? wutui::COL_GREEN : wutui::COL_PILL_OFF);
+        ui.DrawTextCentered(px, 24, pw, 48,
+                            st.sdMounted ? wutlang::Tr("Tarjeta SD Lista", "SD Card Ready")
+                                         : wutlang::Tr("Sin SD [Y]", "No SD [Y]"),
+                            wutui::COL_WHITE, wutui::FontId::Small);
+    } else if (fromUsb) {
         if (st.usbFatConnected) {
             ui.FillRoundedRect(px, 24, pw, 48, 24, wutui::COL_GREEN);
             ui.DrawTextCentered(px, 24, pw, 48, wutlang::Tr("Memoria USB Lista", "USB Drive Ready"),
-                                wutui::COL_WHITE, wutui::FontId::Body);
-        } else if (st.mtpConnected) {
-            ui.FillRoundedRect(px, 24, pw, 48, 24, wutui::COL_GREEN);
-            ui.DrawTextCentered(px, 24, pw, 48, wutlang::Tr("Android Conectado", "Android Connected"),
-                                wutui::COL_WHITE, wutui::FontId::Body);
+                                wutui::COL_WHITE, wutui::FontId::Small);
         } else {
             ui.FillRoundedRect(px, 24, pw, 48, 24, wutui::COL_PILL_OFF);
             ui.DrawTextCentered(px, 24, pw, 48, wutlang::Tr("Sin USB [Y] Buscar", "No USB [Y] Scan"),
+                                wutui::COL_WHITE, wutui::FontId::Small);
+        }
+    } else if (fromMtp) {
+        if (st.mtpConnected) {
+            ui.FillRoundedRect(px, 24, pw, 48, 24, wutui::COL_GREEN);
+            ui.DrawTextCentered(px, 24, pw, 48, wutlang::Tr("Android Conectado", "Android Connected"),
+                                wutui::COL_WHITE, wutui::FontId::Small);
+        } else {
+            ui.FillRoundedRect(px, 24, pw, 48, 24, wutui::COL_PILL_OFF);
+            ui.DrawTextCentered(px, 24, pw, 48, wutlang::Tr("Sin Android [Y]", "No Android [Y]"),
                                 wutui::COL_WHITE, wutui::FontId::Small);
         }
     } else {
@@ -1516,7 +1925,15 @@ void DrawUI(wutui::UiCanvas& ui, const AppState& st) {
     ui.DrawRoundedOutline(36, 120, 594, 530, 20, 2, wutui::COL_BORDER);
 
     char hdrBuf[64];
-    std::snprintf(hdrBuf, sizeof(hdrBuf), wutlang::Tr("Juegos encontrados (%d)", "Games found (%d)"), pkgCount);
+    if (fromSd) {
+        std::snprintf(hdrBuf, sizeof(hdrBuf), wutlang::Tr("Juegos en SD (%d)", "Games on SD (%d)"), pkgCount);
+    } else if (fromUsb) {
+        std::snprintf(hdrBuf, sizeof(hdrBuf), wutlang::Tr("Juegos en USB (%d)", "Games on USB (%d)"), pkgCount);
+    } else if (fromMtp) {
+        std::snprintf(hdrBuf, sizeof(hdrBuf), wutlang::Tr("Juegos en Android (%d)", "Games on Android (%d)"), pkgCount);
+    } else {
+        std::snprintf(hdrBuf, sizeof(hdrBuf), wutlang::Tr("Juegos en Red (%d)", "Network Games (%d)"), pkgCount);
+    }
     ui.DrawText(60, 140, hdrBuf, wutui::COL_TEXT, wutui::FontId::Title, 345);
 
     if (pkgCount > 0) {
@@ -1546,31 +1963,39 @@ void DrawUI(wutui::UiCanvas& ui, const AppState& st) {
 
     constexpr int kMaxVisible = 4;
     if (pkgCount == 0) {
-        if (!isUsbMode) {
+        if (fromSd) {
+            ui.DrawText(60, 210, wutlang::Tr("No se encontraron juegos en SD:/install/", "No games found in SD:/install/"),
+                        wutui::COL_MUTED, wutui::FontId::Body);
+            ui.DrawText(60, 244, wutlang::Tr("Copia carpetas WUP en SD:/install/ y pulsa [Y].",
+                                             "Copy WUP folders to SD:/install/ and press [Y]."),
+                        wutui::COL_MUTED, wutui::FontId::Body);
+        } else if (fromNet) {
             ui.DrawText(60, 210, st.connected
                 ? wutlang::Tr("No hay juegos en la carpeta compartida.", "No games in shared folder.")
                 : wutlang::Tr("Abre el programa en tu PC o App en tu Android", "Open the PC program or Android App"),
                 wutui::COL_MUTED, wutui::FontId::Body);
             ui.DrawText(60, 244, st.connected
                 ? wutlang::Tr("Agrega tus juegos y pulsa [Y] para actualizar.", "Add your games and press [Y] to refresh.")
-                : wutlang::Tr("y pulsa [Y] para buscar juegos por Red.", "and press [Y] to scan games over Network."),
+                : wutlang::Tr("y pulsa [Y] para buscar o [X] para IP Manual.", "and press [Y] to scan or [X] for Manual IP."),
+                wutui::COL_MUTED, wutui::FontId::Body);
+        } else if (fromMtp) {
+            ui.DrawText(60, 210, st.mtpConnected
+                ? wutlang::Tr("No se encontraron juegos en tu Android.", "No games found on your Android.")
+                : wutlang::Tr("Conecta tu Android al puerto USB frontal", "Connect your Android to the front USB port"),
+                wutui::COL_MUTED, wutui::FontId::Body);
+            ui.DrawText(60, 244, st.mtpConnected
+                ? wutlang::Tr("Agrega juegos en la App Android y pulsa [Y].", "Add games in the Android App and press [Y].")
+                : wutlang::Tr("con la App abierta (deteccion automatica).", "with the App open (auto-detected)."),
                 wutui::COL_MUTED, wutui::FontId::Body);
         } else {
-            bool anyUsbConn = (st.usbFatConnected || st.mtpConnected);
-            ui.DrawText(60, 210, anyUsbConn
-                ? wutlang::Tr("No se encontraron juegos disponibles.", "No available games found.")
-                : wutlang::Tr("Conecta tu Memoria USB o Android al puerto", "Connect your USB Drive or Android to the"),
+            ui.DrawText(60, 210, st.usbFatConnected
+                ? wutlang::Tr("No se encontraron juegos en la Memoria USB.", "No games found on the USB Drive.")
+                : wutlang::Tr("Conecta tu Memoria USB al puerto USB frontal", "Connect your USB Drive to the front USB port"),
                 wutui::COL_MUTED, wutui::FontId::Body);
-            ui.DrawText(60, 244, anyUsbConn
-                ? wutlang::Tr("Agrega tus juegos y pulsa [Y] para actualizar.", "Add your games and press [Y] to refresh.")
-                : wutlang::Tr("USB frontal de la consola y pulsa [Y].", "front USB port of the console and press [Y]."),
+            ui.DrawText(60, 244, st.usbFatConnected
+                ? wutlang::Tr("Copia tus carpetas WUP en el USB y pulsa [Y].", "Copy WUP folders to USB and press [Y].")
+                : wutlang::Tr("Formatos: exFAT, FAT32, NTFS, FAT (deteccion auto).", "Formats: exFAT, FAT32, NTFS, FAT (auto-detected)."),
                 wutui::COL_MUTED, wutui::FontId::Body);
-            if (!anyUsbConn) {
-                ui.DrawText(60, 282,
-                            wutlang::Tr("Formatos USB: exFAT, FAT32, NTFS, FAT y Android.",
-                                        "USB Formats: exFAT, FAT32, NTFS, FAT & Android."),
-                            wutui::COL_CYAN_SUB, wutui::FontId::Small);
-            }
         }
     } else {
         for (int i = 0; i < kMaxVisible; ++i) {
@@ -1589,7 +2014,6 @@ void DrawUI(wutui::UiCanvas& ui, const AppState& st) {
             ui.FillRoundedRect(60, cy, 546, 98, 14, cardFill);
             ui.DrawRoundedOutline(60, cy, 546, 98, 14, sel ? 3 : 2, cardOut);
 
-            // Casilla de seleccion multiple (x=74..102, y=cy+35..cy+63)
             if (marked) {
                 ui.FillRoundedRect(74, cy + 35, 28, 28, 7, wutui::COL_CYAN);
                 ui.DrawCheckmark(74, cy + 35, 28, wutui::COL_WHITE);
@@ -1662,20 +2086,27 @@ void DrawUI(wutui::UiCanvas& ui, const AppState& st) {
     ui.DrawTextCentered(956, 298, 260, 42, wutlang::Tr("Memoria Consola", "Console NAND"),
                         !st.targetUsb ? wutui::COL_WHITE : wutui::COL_MUTED, wutui::FontId::Body);
 
-    // Metodo de copia compacto en 1 linea (y=347..379)
-    ui.DrawText(678, 352, wutlang::Tr("Metodo de copia [L / R]:", "Copy method [L / R]:"),
-                wutui::COL_MUTED, wutui::FontId::Small);
-    bool isMocha = (st.mode == TransferMode::NetFsaMocha);
-    const char* modeLabel = isMocha
-        ? wutlang::Tr("Directo (Sin usar tarjeta SD)", "Direct (No SD card needed)")
-        : wutlang::Tr("Usando tarjeta SD temporal", "Using temporary SD card");
+    // En Modo SD ocultar Metodo de copia (instalacion directa desde SD)
+    if (!fromSd) {
+        ui.DrawText(678, 352, wutlang::Tr("Metodo de copia [L / R]:", "Copy method [L / R]:"),
+                    wutui::COL_MUTED, wutui::FontId::Small);
+        bool isMocha = (st.mode == TransferMode::NetFsaMocha);
+        const char* modeLabel = isMocha
+            ? wutlang::Tr("Directo (Sin usar tarjeta SD)", "Direct (No SD card needed)")
+            : wutlang::Tr("Usando tarjeta SD temporal", "Using temporary SD card");
 
-    ui.FillRoundedRect(868, 347, 348, 32, 16, isMocha ? wutui::COL_CYAN_LT : wutui::COL_CARD_ALT);
-    ui.DrawRoundedOutline(868, 347, 348, 32, 16, isMocha ? 2 : 1,
-                          isMocha ? wutui::COL_CYAN : wutui::COL_BORDER);
-    ui.DrawTextCentered(868, 347, 348, 32, modeLabel, wutui::COL_TEXT, wutui::FontId::Small);
+        ui.FillRoundedRect(868, 347, 348, 32, 16, isMocha ? wutui::COL_CYAN_LT : wutui::COL_CARD_ALT);
+        ui.DrawRoundedOutline(868, 347, 348, 32, 16, isMocha ? 2 : 1,
+                              isMocha ? wutui::COL_CYAN : wutui::COL_BORDER);
+        ui.DrawTextCentered(868, 347, 348, 32, modeLabel, wutui::COL_TEXT, wutui::FontId::Small);
+    } else {
+        ui.DrawTextCentered(678, 350, 538, 28,
+                            wutlang::Tr("Instalacion directa desde SD (proteccion anti-brick activa)",
+                                        "Direct install from SD (anti-brick protection active)"),
+                            wutui::COL_CYAN_SUB, wutui::FontId::Small);
+    }
 
-    // Botón principal Instalar / Cancelar (y=392..450)
+    // Boton principal Instalar / Cancelar (y=392..450)
     bool canInstall = (!st.installing && st.ActiveSourceConnected() && pkgCount > 0);
     uint32_t btnCol = st.cancelling ? wutui::COL_RED_DARK
                     : (st.installing ? wutui::COL_RED
@@ -1740,24 +2171,32 @@ void DrawUI(wutui::UiCanvas& ui, const AppState& st) {
                           static_cast<int>(clamped * 100.0f));
         }
         ui.DrawTextCentered(696, 574, 502, 32, sp, wutui::COL_CYAN_DK, wutui::FontId::Body);
-    } else if (isUsbMode && st.usbFatConnected) {
+    } else if (fromNet) {
+        // Boton tactil IP Manual [X] (x=696..1198, y=566..616)
+        ui.FillRoundedRect(696, 566, 502, 50, 10, wutui::COL_CYAN_LT);
+        ui.DrawRoundedOutline(696, 566, 502, 50, 10, 2, wutui::COL_CYAN);
+        ui.DrawTextCentered(696, 566, 502, 50,
+                            wutlang::Tr("Ingresar IP Manual [X] (si tu router bloquea auto)",
+                                        "Enter Manual IP [X] (if router blocks auto)"),
+                            wutui::COL_WHITE, wutui::FontId::Small);
+    } else if (fromUsb && st.usbFatConnected) {
         ui.FillRoundedRect(696, 566, 502, 50, 10, wutui::COL_CARD_ALT);
         ui.DrawRoundedOutline(696, 566, 502, 50, 10, 1, wutui::COL_CYAN_DK);
         ui.DrawTextCentered(696, 566, 502, 50,
                             wutlang::Tr("Aviso: Retira la memoria USB antes de salir al Menu",
                                         "Notice: Unplug the USB Drive before exiting to Menu"),
                             wutui::COL_CYAN_SUB, wutui::FontId::Small);
-    } else if (isUsbMode && st.mtpConnected) {
+    } else if (fromMtp && st.mtpConnected) {
         ui.FillRoundedRect(696, 566, 502, 50, 10, wutui::COL_CARD_ALT);
         ui.DrawRoundedOutline(696, 566, 502, 50, 10, 1, wutui::COL_CYAN_DK);
         ui.DrawTextCentered(696, 566, 502, 50,
-                            wutlang::Tr("Android conectado por USB: instalacion directa",
-                                        "Android connected via USB: direct installation"),
+                            wutlang::Tr("Android conectado por USB: deteccion automatica activa",
+                                        "Android connected via USB: hot-plug detection active"),
                             wutui::COL_CYAN_SUB, wutui::FontId::Small);
     } else {
         ui.DrawTextCentered(696, 574, 502, 32,
-                            wutlang::Tr("Formatos USB: exFAT, FAT32, NTFS, FAT y Android",
-                                        "USB Formats: exFAT, FAT32, NTFS, FAT & Android"),
+                            wutlang::Tr("Proteccion activa: solo juegos, homebrew, updates y DLC",
+                                        "Safety active: games, homebrew, updates & DLC only"),
                             wutui::COL_MUTED, wutui::FontId::Small);
     }
 
@@ -1765,8 +2204,11 @@ void DrawUI(wutui::UiCanvas& ui, const AppState& st) {
     const char* footerText = st.installing
         ? wutlang::Tr("[B] o tocar 'Cancelar' para detener   |   [HOME] Menu Wii U",
                       "[B] or tap 'Cancel' to stop   |   [HOME] Wii U Menu")
-        : wutlang::Tr("[Arr/Abj] Elegir  [-/ZL] Marcar  [X] USB/Red  [L-Stick] Idioma  [R-Stick] Musica  [A] Instalar  [Y] Buscar  [+] Salir",
-                      "[Up/Dn] Select  [-/ZL] Mark  [X] USB/Net  [L-Stick] Lang  [R-Stick] Music  [A] Install  [Y] Scan  [+] Exit");
+        : (fromNet
+            ? wutlang::Tr("[Arr/Abj] Elegir  [-/ZL] Marcar  [A] Instalar  [Y] Buscar  [X] IP Manual  [B] Cambiar Modo  [+] Salir",
+                          "[Up/Dn] Select  [-/ZL] Mark  [A] Install  [Y] Scan  [X] Manual IP  [B] Change Mode  [+] Exit")
+            : wutlang::Tr("[Arr/Abj] Elegir  [-/ZL] Marcar  [A] Instalar  [Y] Actualizar  [B] Cambiar Modo  [L-Stick] Idioma  [+] Salir",
+                          "[Up/Dn] Select  [-/ZL] Mark  [A] Install  [Y] Refresh  [B] Change Mode  [L-Stick] Lang  [+] Exit"));
     ui.FillRect(0, 668, wutui::LOGICAL_W, 52, wutui::COL_FOOTER);
     ui.DrawTextCentered(0, 668, wutui::LOGICAL_W, 52, footerText, wutui::COL_MUTED, wutui::FontId::Small);
 
@@ -1825,11 +2267,28 @@ bool RunMcpInstallPhase(wutui::UiCanvas& ui,
                         AppState& st,
                         InputManager& input,
                         const std::string& mcpSourceDir,
+                        const std::string& fsVerifyDir,
+                        bool verifyViaFsa,
                         float baseProg,
                         float progSpan,
                         OSTime& lastDrawTicks,
                         bool& outCancelled) {
     outCancelled = false;
+
+    // Verificacion de seguridad obligatoria antes de llamar a MCP:
+    // bloquea cualquier titulo del sistema o ticket del sistema (solo juegos/homebrew/3DS ports/updates/DLC)
+    uint64_t tid = 0;
+    std::string secErr;
+    if (!ValidateTmdFileSafety(fsVerifyDir, verifyViaFsa, st.fsaHandle, tid, secErr)) {
+        st.statusIsError = true;
+        st.statusIsSuccess = false;
+        st.statusLine = secErr;
+        st.subStatusLine = wutlang::Tr("Solo se permiten juegos, homebrew, updates y DLC.",
+                                       "Only games, homebrew, updates & DLC are allowed.");
+        PresentDoubleBuffered(ui, st);
+        return false;
+    }
+
     st.statusLine = st.targetUsb
         ? wutlang::Tr("Instalando en Disco USB...", "Installing to USB Storage...")
         : wutlang::Tr("Instalando en Memoria Consola...", "Installing to Console NAND...");
@@ -1924,11 +2383,52 @@ bool RunSinglePackageInstall(wutui::UiCanvas& ui,
                              int pkgIdx,
                              bool& outCancelled) {
     outCancelled = false;
+    bool fromSd  = (st.source == PkgSource::SdCard);
     bool fromUsb = (st.source == PkgSource::UsbFat);
     bool fromMtp = (st.source == PkgSource::AndroidMtp);
-    bool useFsa = (st.mode == TransferMode::NetFsaMocha);
+    bool useFsa  = (st.mode == TransferMode::NetFsaMocha);
 
     if (pkgIdx < 0 || pkgIdx >= st.ActivePkgCount()) return false;
+
+    // Modo SD directo (como WUP Installer GX2): instala directo desde SD:/install/ via MCP
+    if (fromSd) {
+        const SdPkg sdPkg = st.sdPkgs[pkgIdx];
+        st.progress = 0.0f;
+        st.speedMBs = 0.0;
+        st.statusIsError = false;
+        st.statusIsSuccess = false;
+        st.statusLine = wutlang::Tr("Verificando paquete en Tarjeta SD...", "Verifying SD Card package...");
+        st.subStatusLine = sdPkg.name;
+        PresentDoubleBuffered(ui, st);
+
+        UpdateAllFreeSpace(st);
+        if (st.mochaUnlocked && sdPkg.totalBytes > 0) {
+            if (st.targetUsb) {
+                if (!st.usbAvailable) {
+                    st.statusIsError = true;
+                    st.statusLine = wutlang::Tr("Disco USB de Wii U no conectado.", "Wii U USB Storage not connected.");
+                    return false;
+                }
+                if (st.usbFreeBytes < sdPkg.totalBytes + (64ULL * 1024 * 1024)) {
+                    st.statusIsError = true;
+                    st.statusLine = wutlang::Tr("Espacio insuficiente en Disco USB.", "Not enough space on USB Storage.");
+                    st.subStatusLine = std::string(wutlang::Tr("Necesita ", "Needs ")) + wutui::UiCanvas::FormatBytes(sdPkg.totalBytes);
+                    return false;
+                }
+            } else if (st.nandFreeBytes < sdPkg.totalBytes + (128ULL * 1024 * 1024)) {
+                st.statusIsError = true;
+                st.statusLine = wutlang::Tr("Espacio insuficiente en Memoria Consola.", "Not enough space on Console NAND.");
+                st.subStatusLine = std::string(wutlang::Tr("Necesita ", "Needs ")) + wutui::UiCanvas::FormatBytes(sdPkg.totalBytes);
+                return false;
+            }
+        }
+
+        OSTime lastDrawTicks = OSGetSystemTime();
+        bool ok = RunMcpInstallPhase(ui, st, input, sdPkg.mcpPath, sdPkg.fsPath, false,
+                                     0.0f, 1.0f, lastDrawTicks, outCancelled);
+        UpdateAllFreeSpace(st);
+        return ok;
+    }
 
     std::string pkgName;
     uint64_t pkgTotalBytes = 0;
@@ -2436,7 +2936,7 @@ bool RunSinglePackageInstall(wutui::UiCanvas& ui,
     }
 
     if (ok) {
-        ok = RunMcpInstallPhase(ui, st, input, stageMcpDir, 0.66f, 0.34f, lastDrawTicks, outCancelled);
+        ok = RunMcpInstallPhase(ui, st, input, stageMcpDir, stageFsDir, useFsa, 0.66f, 0.34f, lastDrawTicks, outCancelled);
     }
 
     std::string savedErrSub = ok ? "" : st.subStatusLine;
@@ -2573,38 +3073,75 @@ void HandleTouch(int x,
                  int y,
                  AppState& st,
                  bool& triggerScan,
-                 bool& triggerSwitchSource,
-                 PkgSource& targetSource,
+                 bool& triggerEnterMode,
+                 bool& triggerBackHome,
+                 bool& triggerOpenIpKeypad,
                  bool& triggerInstall,
                  bool& dirty) {
-    // Header: Selector Modo USB | Modo Red (x=504..812, y<=96)
-    if (y <= 96 && x >= 504 && x <= 812) {
-        bool currentlyUsb = (st.source != PkgSource::NetworkPc);
-        bool wantUsb = (x < 658);
-        if (wantUsb != currentlyUsb) {
-            targetSource = wantUsb
-                ? (st.mtpConnected && !st.usbFatConnected ? PkgSource::AndroidMtp : PkgSource::UsbFat)
-                : PkgSource::NetworkPc;
-            triggerSwitchSource = true;
-        }
-        return;
-    }
-    // Header: Botón Musica SI/NO (x=814..934, y<=96)
-    if (y <= 96 && x >= 814 && x <= 934) {
+    // Header: Boton Musica SI/NO (x=806..938, y<=96)
+    if (y <= 96 && x >= 806 && x <= 938) {
         if (gAudioMgr) {
             gAudioMgr->ToggleMuted();
             dirty = true;
         }
         return;
     }
-    // Header: Botón Idioma ES/EN (x=936..1030, y<=96)
-    if (y <= 96 && x >= 936 && x <= 1030) {
+    // Header: Boton Idioma ES/EN (x=942..1044, y<=96)
+    if (y <= 96 && x >= 942 && x <= 1044) {
         wutlang::ToggleLanguage();
         dirty = true;
         return;
     }
-    // Pill header derecha (Buscar Memoria USB / Android / Red) (x>=1034, y<=96)
-    if (x >= 1034 && y <= 96) {
+
+    if (st.screen == ScreenMode::HomeSelector) {
+        // 4 tarjetas de modo (2x2)
+        if (y >= 198 && y <= 404) {
+            if (x >= 64 && x <= 624) { st.homeIdx = 0; triggerEnterMode = true; dirty = true; return; }
+            if (x >= 656 && x <= 1216) { st.homeIdx = 1; triggerEnterMode = true; dirty = true; return; }
+        }
+        if (y >= 424 && y <= 630) {
+            if (x >= 64 && x <= 624) { st.homeIdx = 2; triggerEnterMode = true; dirty = true; return; }
+            if (x >= 656 && x <= 1216) { st.homeIdx = 3; triggerEnterMode = true; dirty = true; return; }
+        }
+        return;
+    }
+
+    if (st.screen == ScreenMode::IpKeypad) {
+        for (int i = 0; i < 15; ++i) {
+            int r = i / 3;
+            int c = i % 3;
+            int kx = 380 + c * 178;
+            int ky = 232 + r * 76;
+            if (x >= kx && x <= kx + 164 && y >= ky && y <= ky + 62) {
+                st.ipKeyIdx = i;
+                const char* chars = "123456789.0";
+                if (i < 11) {
+                    if (st.ipEditBuf.size() < 15) st.ipEditBuf.push_back(chars[i]);
+                } else if (i == 11) {
+                    if (!st.ipEditBuf.empty()) st.ipEditBuf.pop_back();
+                } else if (i == 12) {
+                    st.screen = ScreenMode::ModeView;
+                } else if (i == 13) {
+                    st.ipEditBuf.clear();
+                } else if (i == 14) {
+                    if (!st.ipEditBuf.empty()) SaveFixedIp(st.ipEditBuf);
+                    st.screen = ScreenMode::ModeView;
+                    triggerScan = true;
+                }
+                dirty = true;
+                return;
+            }
+        }
+        return;
+    }
+
+    // ModeView: Header <- Cambiar Modo [B] (x=20..246, y<=96)
+    if (y <= 96 && x >= 20 && x <= 246) {
+        triggerBackHome = true;
+        return;
+    }
+    // Pill header derecha (Actualizar / Buscar) (x>=1048, y<=96)
+    if (x >= 1048 && y <= 96) {
         triggerScan = true;
         return;
     }
@@ -2668,17 +3205,22 @@ void HandleTouch(int x,
             return;
         }
     }
-    // Selector Metodo de copia (y=345..384)
-    if (x >= 668 && x <= 1226 && y >= 345 && y <= 384) {
+    // Selector Metodo de copia (solo fuera de Modo SD) (y=345..384)
+    if (st.source != PkgSource::SdCard && x >= 668 && x <= 1226 && y >= 345 && y <= 384) {
         st.mode = (st.mode == TransferMode::NetFsaMocha)
             ? TransferMode::DirectSyncSd
             : TransferMode::NetFsaMocha;
         dirty = true;
         return;
     }
-    // Botón Instalar (y=388..456)
+    // Boton Instalar (y=388..456)
     if (x >= 664 && x <= 1230 && y >= 388 && y <= 456) {
         triggerInstall = true;
+        return;
+    }
+    // En Modo Red: Boton tactil IP Manual (x=696..1198, y=566..616)
+    if (st.source == PkgSource::NetworkPc && x >= 690 && x <= 1204 && y >= 560 && y <= 622) {
+        triggerOpenIpKeypad = true;
     }
 }
 
@@ -2881,7 +3423,7 @@ public:
                 ssize_t n = recvfrom(udpSock_, buf, sizeof(buf) - 1, 0,
                                      reinterpret_cast<sockaddr*>(&from), &fromLen);
                 if (n > 0 && std::strncmp(buf, "WIIU_FIND_CONSOLE", 17) == 0) {
-                    const char* reply = "WIIU_CONSOLE_HERE|2.0.4";
+                    const char* reply = "WIIU_CONSOLE_HERE|2.0.5";
                     sendto(udpSock_, reply, std::strlen(reply), 0,
                            reinterpret_cast<sockaddr*>(&from), fromLen);
                 }
@@ -3020,41 +3562,30 @@ int main() {
     gAudioMgr = &audio;
     audio.LoadBgm();
 
-    // Inicializar Mocha y arrancar por defecto en Modo USB (sin saltar a Modo Red)
+    // Inicializar Mocha y espacio libre; arrancar en Pantalla Principal (Selector de 4 Modos)
     InitMochaFsa(st);
     UpdateAllFreeSpace(st);
-    st.source = PkgSource::UsbFat;
-    bool foundUsbOnBoot = ScanUnifiedUsb(st);
+    st.screen = ScreenMode::HomeSelector;
+    st.homeIdx = 0;
 
-    // Pasar directo a la interfaz principal y comenzar a reproducir "Tema de Fondo" en bucle
+    // Pasar directo a la pantalla principal y comenzar a reproducir "Tema de Fondo" en bucle
     audio.StartBgm();
-
-    if (!foundUsbOnBoot) {
-        st.source = PkgSource::UsbFat;
-        st.statusIsError = false;
-        st.statusIsSuccess = false;
-        st.statusLine = wutlang::Tr("Modo USB listo. Conecta Memoria USB o Android.",
-                                    "USB Mode ready. Connect USB Drive or Android.");
-        st.subStatusLine = wutlang::Tr("Pulsa [Y] para buscar o [X] para Modo Red.",
-                                       "Press [Y] to scan or [X] for Network Mode.");
-    }
     PresentDoubleBuffered(ui, st);
     input.Flush();
 
     SdUpdateNetListener sdUpdater;
     sdUpdater.Init();
     OSTime lastAoaUpdCheck = OSGetSystemTime();
+    OSTime lastHotplugPoll = OSGetSystemTime();
 
     int redrawFrames = 2;
 
     while (WHBProcIsRunning()) {
         audio.Update(ui.HasForeground());
         bool triggerScan = false;
-        bool triggerSwitchSource = false;
-        bool currentlyUsb = (st.source != PkgSource::NetworkPc);
-        PkgSource nextSource = currentlyUsb
-            ? PkgSource::NetworkPc
-            : (st.mtpConnected && !st.usbFatConnected ? PkgSource::AndroidMtp : PkgSource::UsbFat);
+        bool triggerEnterMode = false;
+        bool triggerBackHome = false;
+        bool triggerOpenIpKeypad = false;
         bool triggerInstall = false;
         bool dirty = false;
 
@@ -3068,9 +3599,86 @@ int main() {
             }
         }
 
+        // Deteccion en caliente (Hot-Plug y Hot-Unplug) en Modo USB y Modo Android cada 1.8 s
+        if (st.screen == ScreenMode::ModeView && !st.installing &&
+            OSTicksToMilliseconds(OSGetSystemTime() - lastHotplugPoll) >= 1800) {
+            lastHotplugPoll = OSGetSystemTime();
+            if (st.source == PkgSource::UsbFat) {
+                if (st.usbFatConnected) {
+                    if (!st.usbFat.CheckAlive()) {
+                        st.usbFatConnected = false;
+                        st.usbPkgs.clear();
+                        st.usbFatDevPath.clear();
+                        st.selectedIdx = 0;
+                        st.scrollOffset = 0;
+                        st.statusIsError = true;
+                        st.statusIsSuccess = false;
+                        st.statusLine = wutlang::Tr("Memoria USB desconectada.", "USB Drive unplugged.");
+                        st.subStatusLine = wutlang::Tr("Conecta una Memoria USB para detectar juegos automaticamente.",
+                                                       "Plug in a USB Drive to auto-detect games.");
+                        dirty = true;
+                    }
+                } else if (st.mochaUnlocked && st.fsaRawHandle >= 0) {
+                    std::string devPath, diag;
+                    if (st.usbFat.ProbeAndMount(st.fsaRawHandle, devPath, diag)) {
+                        st.usbFatConnected = true;
+                        st.usbFatDevPath = devPath;
+                        st.usbPkgs.clear();
+                        st.usbFat.ScanWupPackages(st.usbPkgs);
+                        st.selectedIdx = 0;
+                        st.scrollOffset = 0;
+                        st.statusIsError = false;
+                        st.statusIsSuccess = true;
+                        st.statusLine = std::string(wutlang::Tr("Memoria USB detectada (", "USB Drive detected (")) + st.usbFat.FsName() + ")";
+                        st.subStatusLine = st.usbPkgs.empty()
+                            ? wutlang::Tr("Copia tus carpetas de juegos en la Memoria USB.",
+                                          "Copy your game folders onto the USB Drive.")
+                            : (std::to_string(st.usbPkgs.size()) +
+                               wutlang::Tr(" juego(s) listo(s) para instalar.", " game(s) ready to install."));
+                        dirty = true;
+                    }
+                }
+            } else if (st.source == PkgSource::AndroidMtp) {
+                if (st.mtpConnected) {
+                    if (!st.mtpDev.CheckAlive()) {
+                        st.mtpConnected = false;
+                        st.mtpPkgs.clear();
+                        st.mtpDeviceName.clear();
+                        st.selectedIdx = 0;
+                        st.scrollOffset = 0;
+                        st.statusIsError = true;
+                        st.statusIsSuccess = false;
+                        st.statusLine = wutlang::Tr("Android desconectado.", "Android unplugged.");
+                        st.subStatusLine = wutlang::Tr("Conecta tu Android por cable USB con la App abierta.",
+                                                       "Plug your Android via USB cable with the App open.");
+                        dirty = true;
+                    }
+                } else {
+                    std::string devName, diag;
+                    if (st.mtpDev.ProbeAndConnect(devName, diag)) {
+                        st.mtpConnected = true;
+                        st.mtpDeviceName = devName;
+                        st.mtpPkgs.clear();
+                        std::string scanDiag;
+                        st.mtpDev.ScanWupPackages(st.mtpPkgs, scanDiag);
+                        st.selectedIdx = 0;
+                        st.scrollOffset = 0;
+                        st.statusIsError = false;
+                        st.statusIsSuccess = true;
+                        st.statusLine = std::string(wutlang::Tr("Android conectado (", "Android connected (")) + devName + ")";
+                        st.subStatusLine = st.mtpPkgs.empty()
+                            ? wutlang::Tr("Elige tu carpeta de juegos en la App Android.",
+                                          "Choose your games folder in the Android App.")
+                            : (std::to_string(st.mtpPkgs.size()) +
+                               wutlang::Tr(" juego(s) listo(s) en Android.", " game(s) ready on Android."));
+                        dirty = true;
+                    }
+                }
+            }
+        }
+
         if (ui.HasForeground()) {
             InputSnapshot in = input.Poll(true);
-            int pkgCount = st.ActivePkgCount();
 
             if (in.triggered & ACT_MUTE) {
                 audio.ToggleMuted();
@@ -3080,106 +3688,151 @@ int main() {
                 wutlang::ToggleLanguage();
                 dirty = true;
             }
-
-            if ((in.repeated & ACT_DOWN) && pkgCount > 0) {
-                st.selectedIdx = in.isRepeatPulse
-                    ? std::min(pkgCount - 1, st.selectedIdx + 1)
-                    : ((st.selectedIdx + 1) % pkgCount);
-                st.ClampSelection();
-                dirty = true;
-            } else if ((in.repeated & ACT_UP) && pkgCount > 0) {
-                st.selectedIdx = in.isRepeatPulse
-                    ? std::max(0, st.selectedIdx - 1)
-                    : ((st.selectedIdx - 1 + pkgCount) % pkgCount);
-                st.ClampSelection();
-                dirty = true;
-            }
-
-            if (in.triggered & ACT_LEFT) {
-                if (!st.targetUsb) {
-                    st.targetUsb = true;
-                    dirty = true;
-                }
-            } else if (in.triggered & ACT_RIGHT) {
-                if (st.targetUsb) {
-                    st.targetUsb = false;
-                    dirty = true;
-                }
-            }
-
-            if ((in.triggered & ACT_MARK) && pkgCount > 0) {
-                st.ToggleMarked(st.selectedIdx);
-                dirty = true;
-            }
-            if ((in.triggered & ACT_MARK_ALL) && pkgCount > 0) {
-                st.ToggleMarkAll();
-                dirty = true;
-            }
-
-            if (in.triggered & ACT_X) {
-                triggerSwitchSource = true;
-            }
-            if (in.triggered & (ACT_MODE_L | ACT_MODE_R)) {
-                st.mode = (st.mode == TransferMode::NetFsaMocha)
-                    ? TransferMode::DirectSyncSd
-                    : TransferMode::NetFsaMocha;
-                dirty = true;
-            }
-            if (in.triggered & ACT_Y) {
-                triggerScan = true;
-            }
-            if (in.triggered & ACT_A) {
-                triggerInstall = true;
-            }
             if (in.triggered & ACT_EXIT) {
                 SYSLaunchMenu();
             }
 
+            if (st.screen == ScreenMode::HomeSelector) {
+                if (in.triggered & (ACT_LEFT | ACT_RIGHT)) {
+                    st.homeIdx ^= 1;
+                    dirty = true;
+                }
+                if (in.triggered & (ACT_UP | ACT_DOWN)) {
+                    st.homeIdx ^= 2;
+                    dirty = true;
+                }
+                if (in.triggered & ACT_A) {
+                    triggerEnterMode = true;
+                }
+            } else if (st.screen == ScreenMode::IpKeypad) {
+                if (in.triggered & ACT_LEFT)  { st.ipKeyIdx = (st.ipKeyIdx + 14) % 15; dirty = true; }
+                if (in.triggered & ACT_RIGHT) { st.ipKeyIdx = (st.ipKeyIdx + 1) % 15; dirty = true; }
+                if (in.triggered & ACT_UP)    { st.ipKeyIdx = (st.ipKeyIdx + 12) % 15; dirty = true; }
+                if (in.triggered & ACT_DOWN)  { st.ipKeyIdx = (st.ipKeyIdx + 3) % 15; dirty = true; }
+                if (in.triggered & ACT_B) {
+                    st.screen = ScreenMode::ModeView;
+                    dirty = true;
+                }
+                if (in.triggered & ACT_A) {
+                    const char* chars = "123456789.0";
+                    if (st.ipKeyIdx < 11) {
+                        if (st.ipEditBuf.size() < 15) st.ipEditBuf.push_back(chars[st.ipKeyIdx]);
+                    } else if (st.ipKeyIdx == 11) {
+                        if (!st.ipEditBuf.empty()) st.ipEditBuf.pop_back();
+                    } else if (st.ipKeyIdx == 12) {
+                        st.screen = ScreenMode::ModeView;
+                    } else if (st.ipKeyIdx == 13) {
+                        st.ipEditBuf.clear();
+                    } else if (st.ipKeyIdx == 14) {
+                        if (!st.ipEditBuf.empty()) SaveFixedIp(st.ipEditBuf);
+                        st.screen = ScreenMode::ModeView;
+                        triggerScan = true;
+                    }
+                    dirty = true;
+                }
+            } else {
+                // ScreenMode::ModeView
+                int pkgCount = st.ActivePkgCount();
+                if ((in.repeated & ACT_DOWN) && pkgCount > 0) {
+                    st.selectedIdx = in.isRepeatPulse
+                        ? std::min(pkgCount - 1, st.selectedIdx + 1)
+                        : ((st.selectedIdx + 1) % pkgCount);
+                    st.ClampSelection();
+                    dirty = true;
+                } else if ((in.repeated & ACT_UP) && pkgCount > 0) {
+                    st.selectedIdx = in.isRepeatPulse
+                        ? std::max(0, st.selectedIdx - 1)
+                        : ((st.selectedIdx - 1 + pkgCount) % pkgCount);
+                    st.ClampSelection();
+                    dirty = true;
+                }
+
+                if (in.triggered & ACT_LEFT) {
+                    if (!st.targetUsb) { st.targetUsb = true; dirty = true; }
+                } else if (in.triggered & ACT_RIGHT) {
+                    if (st.targetUsb) { st.targetUsb = false; dirty = true; }
+                }
+
+                if ((in.triggered & ACT_MARK) && pkgCount > 0) {
+                    st.ToggleMarked(st.selectedIdx);
+                    dirty = true;
+                }
+                if ((in.triggered & ACT_MARK_ALL) && pkgCount > 0) {
+                    st.ToggleMarkAll();
+                    dirty = true;
+                }
+                if (st.source != PkgSource::SdCard && (in.triggered & (ACT_MODE_L | ACT_MODE_R))) {
+                    st.mode = (st.mode == TransferMode::NetFsaMocha)
+                        ? TransferMode::DirectSyncSd
+                        : TransferMode::NetFsaMocha;
+                    dirty = true;
+                }
+                if (in.triggered & ACT_B) {
+                    triggerBackHome = true;
+                }
+                if (st.source == PkgSource::NetworkPc && (in.triggered & ACT_X)) {
+                    triggerOpenIpKeypad = true;
+                }
+                if (in.triggered & ACT_Y) {
+                    triggerScan = true;
+                }
+                if (in.triggered & ACT_A) {
+                    triggerInstall = true;
+                }
+            }
+
             if (in.touchTap) {
-                HandleTouch(in.tapX, in.tapY, st, triggerScan, triggerSwitchSource, nextSource, triggerInstall, dirty);
+                HandleTouch(in.tapX, in.tapY, st, triggerScan, triggerEnterMode,
+                            triggerBackHome, triggerOpenIpKeypad, triggerInstall, dirty);
             }
         }
 
-        if (triggerSwitchSource) {
-            st.source = nextSource;
-            st.selectedIdx = 0;
-            st.scrollOffset = 0;
-            st.ClampSelection();
-            if (st.source != PkgSource::NetworkPc && !st.usbFatConnected && !st.mtpConnected) {
-                triggerScan = true;
-            } else if (st.source == PkgSource::NetworkPc && !st.connected) {
-                triggerScan = true;
-            } else {
-                st.statusIsError = false;
-                st.statusIsSuccess = st.ActiveSourceConnected();
-                if (st.source == PkgSource::UsbFat) {
-                    st.statusLine = std::string(wutlang::Tr("Memoria USB detectada (", "USB Drive detected (")) + st.usbFat.FsName() + ")";
-                    st.subStatusLine = std::to_string(st.usbPkgs.size()) +
-                                       wutlang::Tr(" juego(s) listo(s) para instalar.", " game(s) ready to install.");
-                } else if (st.source == PkgSource::AndroidMtp) {
-                    st.statusLine = std::string(wutlang::Tr("Android conectado (", "Android connected (")) + st.mtpDeviceName + ")";
-                    st.subStatusLine = std::to_string(st.mtpPkgs.size()) +
-                                       wutlang::Tr(" juego(s) listo(s) para instalar.", " game(s) ready to install.");
-                } else {
-                    st.statusLine = st.connected
-                        ? (std::string(wutlang::Tr("Conectado por Red a ", "Connected over Network to ")) + st.serverHost)
-                        : wutlang::Tr("Sin conexion de Red. Pulsa [Y] para buscar.",
-                                      "No Network connection. Press [Y] to scan.");
-                    st.subStatusLine.clear();
-                }
-            }
+        if (triggerBackHome) {
+            st.screen = ScreenMode::HomeSelector;
+            st.homeIdx = static_cast<int>(st.source);
             dirty = true;
         }
 
-        if (triggerScan) {
+        if (triggerOpenIpKeypad) {
+            std::string saved;
+            if (TryReadFixedIp(saved)) st.ipEditBuf = saved;
+            else if (!st.serverIp.empty()) st.ipEditBuf = st.serverIp;
+            st.ipKeyIdx = 0;
+            st.screen = ScreenMode::IpKeypad;
+            dirty = true;
+        }
+
+        if (triggerEnterMode) {
+            st.source = static_cast<PkgSource>(std::clamp(st.homeIdx, 0, 3));
+            st.screen = ScreenMode::ModeView;
+            st.selectedIdx = 0;
+            st.scrollOffset = 0;
+            st.progress = 0.0f;
+            triggerScan = true; // Deteccion automatica inmediata al entrar a cualquiera de los 4 modos
+            dirty = true;
+        }
+
+        if (triggerScan && st.screen == ScreenMode::ModeView) {
             st.statusIsError = false;
             st.statusIsSuccess = false;
-            if (st.source != PkgSource::NetworkPc) {
-                st.statusLine = wutlang::Tr("Buscando Memoria USB o Android...", "Scanning for USB Drive or Android...");
-                st.subStatusLine = wutlang::Tr("Detectando exFAT, FAT32, NTFS, FAT o Android...",
-                                               "Detecting exFAT, FAT32, NTFS, FAT or Android...");
+            lastHotplugPoll = OSGetSystemTime();
+            if (st.source == PkgSource::SdCard) {
+                st.statusLine = wutlang::Tr("Escaneando SD:/install/...", "Scanning SD:/install/...");
+                st.subStatusLine.clear();
                 PresentDoubleBuffered(ui, st);
-                ScanUnifiedUsb(st);
+                ScanSdPackages(st);
+            } else if (st.source == PkgSource::UsbFat) {
+                st.statusLine = wutlang::Tr("Buscando Memoria USB...", "Scanning for USB Drive...");
+                st.subStatusLine = wutlang::Tr("Detectando exFAT, FAT32, NTFS o FAT...",
+                                               "Detecting exFAT, FAT32, NTFS or FAT...");
+                PresentDoubleBuffered(ui, st);
+                ScanUsbPendrive(st);
+            } else if (st.source == PkgSource::AndroidMtp) {
+                st.statusLine = wutlang::Tr("Buscando Android por USB (AOA)...", "Scanning for Android via USB (AOA)...");
+                st.subStatusLine = wutlang::Tr("Abre la App Android y acepta el aviso USB si aparece.",
+                                               "Open the Android App and accept the USB prompt if shown.");
+                PresentDoubleBuffered(ui, st);
+                ScanAndroidMtp(st);
             } else {
                 st.statusLine = wutlang::Tr("Buscando juegos en Red (PC o Android)...",
                                             "Scanning for Network games (PC or Android)...");
@@ -3195,15 +3848,15 @@ int main() {
                     st.statusIsError = true;
                     st.statusLine = wutlang::Tr("No se encontro PC ni Android en la Red.",
                                                 "No PC or Android server found on Network.");
-                    st.subStatusLine = wutlang::Tr("Abre el programa en tu PC o App en tu Android.",
-                                                   "Open the PC program or Android App.");
+                    st.subStatusLine = wutlang::Tr("Pulsa [X] para ingresar la IP Manual o verifica el Firewall.",
+                                                   "Press [X] to enter Manual IP or check your Firewall.");
                 }
             }
             input.Flush();
             dirty = true;
         }
 
-        if (triggerInstall && st.ActiveSourceConnected() && st.ActivePkgCount() > 0) {
+        if (triggerInstall && st.screen == ScreenMode::ModeView && st.ActiveSourceConnected() && st.ActivePkgCount() > 0) {
             RunInstallQueue(ui, st, input);
             dirty = true;
         }

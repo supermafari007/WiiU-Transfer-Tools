@@ -1,11 +1,11 @@
 {
-  "version": "2.0.4",
-  "release_date": "2026-11-25",
+  "version": "2.0.5",
+  "release_date": "2026-12-01",
   "author": "El Diuca",
   "repo": "https://github.com/supermafari007/WiiU-Transfer-Tools",
-  "wiiu_wuhb_url": "https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.4/WiiU_Transfer.wuhb",
-  "android_apk_url": "https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.4/WiiU_Transfer_Tools_Android.apk",
-  "pc_setup_url": "https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.4/WiiU_Transfer_Tools_Setup_v2.0.4.exe",
-  "notes": "Ver. 2.0.4: Soporte bilingue autonomo (Espanol / Ingles) en Wii U, PC e instalador y Android con boton sutil ES/EN, y Modo USB seleccionado por defecto al abrir en Wii U.",
-  "notes_en": "Ver. 2.0.4: Autonomous bilingual support (Spanish / English) across Wii U, PC + installer, and Android with subtle ES/EN toggle, plus USB Mode selected by default on Wii U boot."
+  "wiiu_wuhb_url": "https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.5/WiiU_Transfer.wuhb",
+  "android_apk_url": "https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.5/WiiU_Transfer_Tools_Android.apk",
+  "pc_setup_url": "https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.5/WiiU_Transfer_Tools_Setup_v2.0.5.exe",
+  "notes": "Ver. 2.0.5: Rediseño 4 modos (SD, USB, Android, Red) con selector principal, deteccion en caliente USB/Android, teclado IP Manual, proteccion anti-brick contra titulos del sistema, correccion Android 16 (Honor), AOA y MulticastLock Wi-Fi.",
+  "notes_en": "Ver. 2.0.5: Redesigned 4-mode UI (SD, USB, Android, Network) with Home selector, USB/Android hot-plug & unplug, on-screen Manual IP keypad, strict anti-brick system-title blocker, Android 16 (Honor), AOA manifest, and Wi-Fi MulticastLock fixes."
 }

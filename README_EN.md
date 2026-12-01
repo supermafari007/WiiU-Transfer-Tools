@@ -5,7 +5,7 @@
   &nbsp;
   <a href="README_EN.md"><img src="https://img.shields.io/badge/Language-English-00AEEF?style=for-the-badge" alt="English"></a>
   &nbsp;
-  <a href="https://github.com/supermafari007/WiiU-Transfer-Tools/releases/latest"><img src="https://img.shields.io/badge/Version-v2.0.4-17A95B?style=for-the-badge" alt="v2.0.4"></a>
+  <a href="https://github.com/supermafari007/WiiU-Transfer-Tools/releases/latest"><img src="https://img.shields.io/badge/Version-v2.0.5-17A95B?style=for-the-badge" alt="v2.0.5"></a>
 </p>
 
 <p align="center">
@@ -14,7 +14,7 @@
 
 Developed by **El Diuca**.
 
-**Version 2.0.4** — Wii U Console App (`.wuhb`), Aroma Auto-Updater Plugin (`.wps`), Android 9+ App (`.apk`), and **Standalone Windows `.EXE` Installer** with built-in uninstaller.
+**Version 2.0.5** — Wii U Console App (`.wuhb`), Aroma Auto-Updater Plugin (`.wps`), Android 9–16 App (`.apk`), and **Standalone Windows `.EXE` Installer** with built-in uninstaller.
 
 **Wii U Transfer Tools** lets you transfer and install WUP games and apps of any size on your Wii U (Aroma) **without needing free space on your SD card**, directly from a **USB Drive (`exFAT`, `FAT32`, `NTFS`, or `FAT`)**, your **Android device** (via direct AOA USB cable with no USB Debugging required, or over Wi-Fi), or your **Windows PC** (over Wi-Fi or USB LAN Ethernet adapter).
 
@@ -30,13 +30,22 @@ This project is **open-source software licensed under the MIT License**. See [LI
 |:---:|:---:|
 | ![Wii U Transfer Tools PC App](Imagenes/2_WiiU_Transfer_Tools_PC.png) | ![Wii U Transfer Tools for Android 9+](Imagenes/6_WiiU_Transfer_Tools_Android_MTP.png) |
 
-## Download Version 2.0.4
+## Download Version 2.0.5
 
-* **All-in-One Complete Pack (`.ZIP` with ES/EN guide):** [WiiU_Transfer_Tools_Pack_Completo_v2.0.4.zip](https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.4/WiiU_Transfer_Tools_Pack_Completo_v2.0.4.zip) — includes the ready-to-copy SD card structure (`wiiu/apps/WiiU_Transfer.wuhb` + Aroma plugin `WiiU_Transfer_Updater.wps`), Windows PC Setup `.exe`, Android `.apk`, and bilingual instructions.
-* **Wii U (Aroma):** [WiiU_Transfer.wuhb](https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.4/WiiU_Transfer.wuhb) — copy to `sd:/wiiu/apps/WiiU_Transfer.wuhb`.
-* **Aroma Auto-Updater Plugin (Recommended optional):** [WiiU_Transfer_Updater.wps](https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.4/WiiU_Transfer_Updater.wps) — copy to `sd:/wiiu/environments/aroma/plugins/WiiU_Transfer_Updater.wps`. Automatically checks GitHub in the background on Wii U Menu boot (even detecting old versions like `v1.0.0`) and applies staged updates sent from Android or PC when the app is closed.
-* **PC (Windows 10/11 — Standalone `.EXE` Setup):** [WiiU_Transfer_Tools_Setup_v2.0.4.exe](https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.4/WiiU_Transfer_Tools_Setup_v2.0.4.exe) — silent GUI installation, automatic ES/EN language detection, and full uninstaller.
-* **Android (Android 9.0 or higher):** [WiiU_Transfer_Tools_Android.apk](https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.4/WiiU_Transfer_Tools_Android.apk) — direct AOA USB cable transfer (no USB Debugging needed), full-device game scanning, automatic ES/EN language detection, and direct `.wuhb` SD updates.
+* **All-in-One Complete Pack (`.ZIP` with ES/EN guide):** [WiiU_Transfer_Tools_Pack_Completo_v2.0.5.zip](https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.5/WiiU_Transfer_Tools_Pack_Completo_v2.0.5.zip) — includes the ready-to-copy SD card structure (`wiiu/apps/WiiU_Transfer.wuhb` + Aroma plugin `WiiU_Transfer_Updater.wps`), Windows PC Setup `.exe`, Android `.apk`, and bilingual instructions.
+* **Wii U (Aroma):** [WiiU_Transfer.wuhb](https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.5/WiiU_Transfer.wuhb) — copy to `sd:/wiiu/apps/WiiU_Transfer.wuhb`.
+* **Aroma Auto-Updater Plugin (Recommended optional):** [WiiU_Transfer_Updater.wps](https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.5/WiiU_Transfer_Updater.wps) — copy to `sd:/wiiu/environments/aroma/plugins/WiiU_Transfer_Updater.wps`.
+* **PC (Windows 10/11 — Standalone `.EXE` Setup):** [WiiU_Transfer_Tools_Setup_v2.0.5.exe](https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.5/WiiU_Transfer_Tools_Setup_v2.0.5.exe) — silent GUI installation, automatic ES/EN language detection, and full uninstaller.
+* **Android (Android 9 to 16):** [WiiU_Transfer_Tools_Android.apk](https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.5/WiiU_Transfer_Tools_Android.apk) — fixed for Android 16 (Honor/MagicOS, Xiaomi, Samsung, Motorola), reliable AOA manifest streaming, Wi-Fi `MulticastLock`, and auto ES/EN language.
+
+## What's New in Version 2.0.5
+
+* **Redesigned 4-Mode Home Screen (`SD Mode`, `USB Mode`, `Android Mode`, and `Network Mode`):**
+  * **SD Mode (like WUP Installer GX2):** Installs WUP packages directly from `SD:/install/` to USB Storage or Console NAND.
+  * **Instant auto-scan** upon entering any mode + **real-time Hot-Plug & Hot-Unplug detection** for USB Drives and Android devices.
+  * **Prominent `← Change Mode [B]` button** to switch modes anytime, plus an **on-screen Manual IP keypad (`[X]`)** in Network Mode for routers that block UDP broadcasts.
+* **Strict Anti-Brick System-Title Blocker:** Validates `title.tmd` Title ID before every installation. Whitelists ONLY Wii U games / homebrew / 3DS ports (`0x00050000`), updates (`0x0005000E`), DLC (`0x0005000C`), and demos (`0x00050002`), strictly blocking any system app, system data, applet, IOSU, or system ticket.
+* **Android 16, AOA & Network Fixes:** Fixed Android 14–16 `registerReceiver` crash on Honor devices, pre-cached AOA game list with safe EHCI framing, and enabled `MulticastLock` + `SO_BROADCAST` for dependable Wi-Fi discovery.
 
 ## What's New in Version 2.0.4
 

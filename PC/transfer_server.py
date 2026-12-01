@@ -215,6 +215,10 @@ class TransferServer:
 
         udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         udp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            udp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        except OSError:
+            pass
         udp_sock.settimeout(0.5)
         udp_sock.bind(("0.0.0.0", self.udp_port))
 

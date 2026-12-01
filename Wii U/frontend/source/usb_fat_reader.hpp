@@ -474,6 +474,15 @@ public:
     }
 
     bool IsMounted() const { return mounted_; }
+    bool CheckAlive() {
+        if (!mounted_ || !raw_.IsOpen()) return false;
+        uint8_t sec0[kSectorSize];
+        if (!raw_.ReadSectors(0, 1, sec0)) {
+            Unmount();
+            return false;
+        }
+        return true;
+    }
     FsKind Kind() const { return fsKind_; }
     const char* FsName() const {
         switch (fsKind_) {

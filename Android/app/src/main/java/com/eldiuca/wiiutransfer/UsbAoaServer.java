@@ -65,6 +65,7 @@ public class UsbAoaServer {
     private final Set<String> markedNames = new HashSet<String>();
     private final List<NfsaTransferServer.WupPackage> discoveredPackages = new ArrayList<NfsaTransferServer.WupPackage>();
     private final List<File> indexedFiles = new ArrayList<File>();
+    private volatile byte[] cachedManifest = null;
     private volatile byte[] pendingWuhbUpdate = null;
     private final AtomicBoolean connected = new AtomicBoolean(false);
     private final AtomicBoolean stopping = new AtomicBoolean(false);
@@ -120,6 +121,7 @@ public class UsbAoaServer {
         if (names != null) {
             markedNames.addAll(names);
         }
+        cachedManifest = null;
     }
 
     public synchronized void setDiscoveredPackages(List<NfsaTransferServer.WupPackage> pkgs) {
@@ -127,6 +129,17 @@ public class UsbAoaServer {
         if (pkgs != null) {
             discoveredPackages.addAll(pkgs);
         }
+        cachedManifest = null;
+        // Pre-construir manifiesto en segundo plano para respuesta AOA instantanea (<5 ms)
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    cachedManifest = buildPackagesManifest();
+                } catch (Exception ignored) {
+                }
+            }
+        }, "AOA-Manifest-Prebuild").start();
     }
 
     public void setPendingWuhbUpdate(byte[] wuhbBytes) {
@@ -155,12 +168,16 @@ public class UsbAoaServer {
         filter.addAction(ACTION_USB_PERMISSION);
         filter.addAction(UsbManager.ACTION_USB_ACCESSORY_ATTACHED);
         filter.addAction(UsbManager.ACTION_USB_ACCESSORY_DETACHED);
-        if (Build.VERSION.SDK_INT >= 33) {
-            context.registerReceiver(usbReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
-        } else {
-            context.registerReceiver(usbReceiver, filter);
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                // RECEIVER_EXPORTED garantiza entrega del permiso USB del sistema en Android 14/15/16 (Honor/Xiaomi/Samsung)
+                context.registerReceiver(usbReceiver, filter, Context.RECEIVER_EXPORTED);
+            } else {
+                context.registerReceiver(usbReceiver, filter);
+            }
+            receiversRegistered = true;
+        } catch (Exception ignored) {
         }
-        receiversRegistered = true;
     }
 
     public void unregisterAndClose() {
@@ -357,7 +374,11 @@ public class UsbAoaServer {
                         String model = Build.MANUFACTURER + " " + Build.MODEL;
                         sendFramedResponse(MAGIC_OK, (seq << 16), model.getBytes(StandardCharsets.UTF_8));
                     } else if (cmd == CMD_LIST_PKGS) {
-                        byte[] manifest = buildPackagesManifest();
+                        byte[] manifest = cachedManifest;
+                        if (manifest == null || manifest.length == 0) {
+                            manifest = buildPackagesManifest();
+                            cachedManifest = manifest;
+                        }
                         sendFramedResponse(MAGIC_OK, (seq << 16), manifest);
                     } else if (cmd == CMD_OPEN_FILE) {
                         if (openRaf != null) {
@@ -491,38 +512,28 @@ public class UsbAoaServer {
 
     private void sendFramedResponse(int magic, int status, byte[] payload) throws IOException {
         int len = (payload == null) ? 0 : payload.length;
-        if (12 + len <= MAX_AOA_WRITE) {
-            int pktLen = 12 + len;
-            boolean pad = ((pktLen & 511) == 0);
-            byte[] pkt = new byte[pad ? (pktLen + 1) : pktLen];
-            wr32LE(pkt, 0, magic);
-            wr32LE(pkt, 4, status);
-            wr32LE(pkt, 8, len);
-            if (len > 0) {
-                System.arraycopy(payload, 0, pkt, 12, len);
-            }
-            writeRaw(pkt, 0, pkt.length);
-            return;
+        int totalLen = 12 + len;
+        byte[] full = new byte[totalLen];
+        wr32LE(full, 0, magic);
+        wr32LE(full, 4, status);
+        wr32LE(full, 8, len);
+        if (len > 0) {
+            System.arraycopy(payload, 0, full, 12, len);
         }
 
-        // Respuestas grandes (ej. cola con muchos juegos grandes / cientos de .app):
-        // enviar bloques de 12000 B (12000 % 512 = 224 != 0) para garantizar short packet inmediato en EHCI
-        byte[] hdr = new byte[12];
-        wr32LE(hdr, 0, magic);
-        wr32LE(hdr, 4, status);
-        wr32LE(hdr, 8, len);
-        writeRaw(hdr, 0, 12);
-
-        final int safeMultiChunk = 12000;
+        // Enviar en bloques de 12000 B (12000 % 512 = 224 != 0) uniendo cabecera + primer bloque.
+        // Si el ultimo bloque cae en multiplo exacto de 512 B, dividirlo en (chunk - 64) + 64 B
+        // para garantizar short packet en EHCI sin inyectar bytes fantasma en el stream.
+        final int safeChunk = 12000;
         int off = 0;
-        while (off < len) {
-            int chunk = Math.min(safeMultiChunk, len - off);
-            if ((chunk & 511) == 0) {
-                byte[] padBuf = new byte[chunk + 1];
-                System.arraycopy(payload, off, padBuf, 0, chunk);
-                writeRaw(padBuf, 0, padBuf.length);
+        while (off < totalLen) {
+            int chunk = Math.min(safeChunk, totalLen - off);
+            if ((chunk & 511) == 0 && chunk >= 512) {
+                int part1 = chunk - 64;
+                writeRaw(full, off, part1);
+                writeRaw(full, off + part1, 64);
             } else {
-                writeRaw(payload, off, chunk);
+                writeRaw(full, off, chunk);
             }
             off += chunk;
         }
