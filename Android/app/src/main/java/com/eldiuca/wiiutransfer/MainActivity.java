@@ -73,6 +73,7 @@ public class MainActivity extends Activity {
 
     public static final String APP_VERSION = "2.0.5";
     public static final String GITHUB_REPO_URL = "https://github.com/supermafari007/WiiU-Transfer-Tools";
+    public static final String COFFEE_URL = "https://www.paypal.com/ncp/payment/UVUJNYCRBZU3E";
     public static final String VERSION_JSON_URL = "https://raw.githubusercontent.com/supermafari007/WiiU-Transfer-Tools/main/version.json";
     public static final String DEFAULT_APK_URL = "https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.5/WiiU_Transfer_Tools_Android.apk";
     public static final String DEFAULT_WUHB_URL = "https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.5/WiiU_Transfer.wuhb";
@@ -1596,8 +1597,30 @@ public class MainActivity extends Activity {
         });
         ghBox.addView(btnOpenGh);
         LinearLayout.LayoutParams ghBoxLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        ghBoxLp.bottomMargin = dp(12);
+        ghBoxLp.bottomMargin = dp(10);
         card.addView(ghBox, ghBoxLp);
+
+        TextView btnCoffee = new TextView(this);
+        btnCoffee.setText("\u2615  " + tr("Invitar un Caf\u00e9", "Buy me a Coffee"));
+        btnCoffee.setTextColor(COL_AMBER_TX);
+        btnCoffee.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        btnCoffee.setTypeface(Typeface.DEFAULT_BOLD);
+        btnCoffee.setGravity(Gravity.CENTER);
+        btnCoffee.setPadding(dp(12), dp(10), dp(12), dp(10));
+        btnCoffee.setBackground(roundedShape(COL_AMBER_BG, dp(10), dp(1), COL_AMBER_BD));
+        btnCoffee.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(COFFEE_URL)));
+                } catch (Exception e) {
+                    Toast.makeText(MainActivity.this, COFFEE_URL, Toast.LENGTH_LONG).show();
+                }
+            }
+        });
+        LinearLayout.LayoutParams cofLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cofLp.bottomMargin = dp(12);
+        card.addView(btnCoffee, cofLp);
 
         // Caja Centro de Actualizaciones (Android APK + Wii U .wuhb)
         LinearLayout updBox = new LinearLayout(this);

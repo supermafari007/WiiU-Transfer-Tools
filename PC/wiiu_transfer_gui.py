@@ -34,6 +34,7 @@ from ui_assets import ensure_pc_assets, make_rounded_corners_9slice, make_rounde
 
 APP_VERSION = "2.0.5"
 GITHUB_REPO_URL = "https://github.com/supermafari007/WiiU-Transfer-Tools"
+COFFEE_URL = "https://www.paypal.com/ncp/payment/UVUJNYCRBZU3E"
 VERSION_JSON_URL = "https://raw.githubusercontent.com/supermafari007/WiiU-Transfer-Tools/main/version.json"
 RAW_PC_BASE_URL = "https://raw.githubusercontent.com/supermafari007/WiiU-Transfer-Tools/main/PC"
 DEFAULT_WUHB_URL = "https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.5/WiiU_Transfer.wuhb"
@@ -1138,8 +1139,8 @@ class WiiUTransferApp:
     def _open_about_dialog(self) -> None:
         dlg = tk.Toplevel(self.root)
         dlg.title(self._tr("Acerca de Wii U Transfer Tools", "About Wii U Transfer Tools"))
-        dlg.geometry("700x520")
-        dlg.minsize(680, 500)
+        dlg.geometry("760x530")
+        dlg.minsize(740, 510)
         dlg.resizable(False, False)
         dlg.configure(bg=COL_BG)
         dlg.transient(self.root)
@@ -1208,7 +1209,7 @@ class WiiUTransferApp:
             gh_card.inner,
             text=self._tr("Abrir en GitHub", "Open on GitHub"),
             command=lambda: webbrowser.open(GITHUB_REPO_URL),
-            width=148,
+            width=142,
             height=34,
             radius=8,
             bg_outer=COL_CARD,
@@ -1217,7 +1218,21 @@ class WiiUTransferApp:
             border=COL_CYAN,
             fg="#FFFFFF",
             font=("Segoe UI", 9, "bold"),
-        ).pack(side="right", padx=(12, 0), pady=6)
+        ).pack(side="right", padx=(8, 0), pady=6)
+        RoundedButton(
+            gh_card.inner,
+            text=self._tr("\u2615  Invitar un Caf\u00e9", "\u2615  Buy me a Coffee"),
+            command=lambda: webbrowser.open(COFFEE_URL),
+            width=152,
+            height=34,
+            radius=8,
+            bg_outer=COL_CARD,
+            fill=COL_AMBER_BG,
+            hover="#523710",
+            border=COL_AMBER_BD,
+            fg=COL_AMBER_TX,
+            font=("Segoe UI", 9, "bold"),
+        ).pack(side="right", padx=(10, 0), pady=6)
         gh_left = tk.Frame(gh_card.inner, bg=COL_CARD)
         gh_left.pack(side="left", fill="x", expand=True)
         tk.Label(
