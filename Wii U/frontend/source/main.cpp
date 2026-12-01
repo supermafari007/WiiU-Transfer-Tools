@@ -63,7 +63,7 @@ constexpr uint32_t SOMEMOPT_BUF_SIZE = 0x200000;        // 2 MB para pool TCP ns
 constexpr uint32_t SOMEMOPT_STACK_SZ = 16 * 1024;
 constexpr uint32_t WRITER_STACK_SIZE = 32 * 1024;
 constexpr uint32_t UI_REFRESH_MS     = 450;
-constexpr const char* APP_VERSION_STR = "v2.0.5";
+constexpr const char* APP_VERSION_STR = "v2.0.6";
 
 wutaudio::AudioManager* gAudioMgr = nullptr;
 
@@ -168,23 +168,30 @@ enum class PkgSource {
 };
 
 // =========================================================================
-// Proteccion estricta anti-brick: lista blanca de Title IDs permitidos.
-// Bloquea CUALQUIER titulo/archivo/ticket del sistema de Wii U.
-// Permitidos unicamente:
-//   0x00050000 - Juegos Wii U, Homebrew, Ports de 3DS, VC, eShop
-//   0x0005000E - Updates / Actualizaciones de juegos
-//   0x0005000C - DLC / Contenido descargable de juegos
-//   0x00050002 - Demos de juegos
-// Bloqueados siempre:
-//   0x00050010 (System Apps), 0x0005001B (System Data), 0x00050030 (Applets),
-//   0x00000001 / 0x00050001 / IOSU / vWii / Firmware.
+// Proteccion anti-brick basada en tickets/TMD del sistema:
+// Permite TODOS los juegos, updates, DLC, homebrew, ports de 3DS, VC, etc.
+// Bloquea UNICAMENTE la modificacion o reemplazo de apps/componentes/tickets
+// del sistema Wii U y vWii:
+//   0x00050010 - System Applications (Menu Wii U, Ajustes, Mii Maker, etc.)
+//   0x0005001B - System Data (Certificados, fuentes, datos del sistema)
+//   0x00050030 - System Applets (Home Menu, Error Viewer, eShop Applet)
+//   0x00050001 - Wii U OS / IOSU / Firmware
+//   0x00000001 - vWii / Wii System IOS y System Menu
 // =========================================================================
-inline bool IsAllowedTitleId(uint64_t tid) {
+inline bool IsBlockedSystemTitleId(uint64_t tid) {
     uint32_t hi = static_cast<uint32_t>((tid >> 32) & 0xFFFFFFFFULL);
-    return hi == 0x00050000u ||
-           hi == 0x0005000Eu ||
-           hi == 0x0005000Cu ||
-           hi == 0x00050002u;
+    return hi == 0x00050010u ||
+           hi == 0x0005001Bu ||
+           hi == 0x00050030u ||
+           hi == 0x00050001u ||
+           hi == 0x00000001u;
+}
+
+inline uint32_t Rd32BE(const uint8_t* p) {
+    return (static_cast<uint32_t>(p[0]) << 24) |
+           (static_cast<uint32_t>(p[1]) << 16) |
+           (static_cast<uint32_t>(p[2]) << 8)  |
+           static_cast<uint32_t>(p[3]);
 }
 
 inline uint64_t Rd64BE(const uint8_t* p) {
@@ -198,6 +205,52 @@ inline uint64_t Rd64BE(const uint8_t* p) {
            static_cast<uint64_t>(p[7]);
 }
 
+inline size_t GetSigHeaderSize(uint32_t sigType) {
+    switch (sigType) {
+        case 0x00010000u:
+        case 0x00010003u: return 0x240; // RSA-4096
+        case 0x00010001u:
+        case 0x00010004u: return 0x140; // RSA-2048
+        case 0x00010002u:
+        case 0x00010005u: return 0x80;  // ECDSA
+        default:          return 0;
+    }
+}
+
+size_t ReadHeaderBytesSafe(const std::string& filePath,
+                           bool useFsa,
+                           FSAClientHandle fsa,
+                           uint8_t* dst,
+                           size_t maxLen) {
+    if (useFsa && fsa >= 0) {
+        // FSAReadFile requiere buffer DMA alineado a 0x40 en MEM2
+        auto* dma = static_cast<uint8_t*>(MEMAllocFromDefaultHeapEx(0x400, 0x40));
+        if (!dma) return 0;
+        std::memset(dma, 0, 0x400);
+        DCInvalidateRange(dma, 0x400);
+        FSAFileHandle fh = 0;
+        size_t got = 0;
+        if (FSAOpenFileEx(fsa, filePath.c_str(), "r", static_cast<FSMode>(0x666),
+                          FS_OPEN_FLAG_NONE, 0, &fh) >= 0) {
+            size_t want = std::min<size_t>(maxLen, 0x400);
+            int32_t rd = FSAReadFile(fsa, dma, 1, static_cast<uint32_t>(want), fh, 0);
+            FSACloseFile(fsa, fh);
+            if (rd > 0) {
+                DCInvalidateRange(dma, 0x400);
+                got = static_cast<size_t>(rd);
+                std::memcpy(dst, dma, got);
+            }
+        }
+        MEMFreeToDefaultHeap(dma);
+        return got;
+    }
+    FILE* fp = std::fopen(filePath.c_str(), "rb");
+    if (!fp) return 0;
+    size_t got = std::fread(dst, 1, maxLen, fp);
+    std::fclose(fp);
+    return got;
+}
+
 bool ValidateTmdFileSafety(const std::string& dirPath,
                            bool useFsa,
                            FSAClientHandle fsa,
@@ -205,48 +258,55 @@ bool ValidateTmdFileSafety(const std::string& dirPath,
                            std::string& outErr) {
     outTid = 0;
     outErr.clear();
-    std::string tmdPath = dirPath + "/title.tmd";
-    uint8_t buf[0x1A0]{};
-    size_t got = 0;
+    uint8_t buf[0x340]{};
 
-    if (useFsa && fsa >= 0) {
-        FSAFileHandle fh = 0;
-        if (FSAOpenFileEx(fsa, tmdPath.c_str(), "rb", static_cast<FSMode>(0x666),
-                          FS_OPEN_FLAG_NONE, 0, &fh) < 0) {
-            outErr = wutlang::Tr("Bloqueado: no se encontro title.tmd valido.",
-                                 "Blocked: valid title.tmd not found.");
-            return false;
+    // 1. Revisar Ticket del paquete (title.tik / TITLE.TIK): Title ID en sigHeaderSize + 0x9C
+    const char* tikNames[] = {"/title.tik", "/TITLE.TIK"};
+    for (const char* tn : tikNames) {
+        size_t got = ReadHeaderBytesSafe(dirPath + tn, useFsa, fsa, buf, sizeof(buf));
+        if (got >= 4) {
+            size_t sigSz = GetSigHeaderSize(Rd32BE(buf));
+            if (sigSz > 0 && got >= sigSz + 0xA4) {
+                uint64_t tikTid = Rd64BE(buf + sigSz + 0x9C);
+                outTid = tikTid;
+                if (IsBlockedSystemTitleId(tikTid)) {
+                    char ebuf[112];
+                    std::snprintf(ebuf, sizeof(ebuf),
+                                  wutlang::Tr("BLOQUEADO: Ticket del sistema no permitido (%08X)",
+                                              "BLOCKED: System ticket not allowed (%08X)"),
+                                  static_cast<unsigned>((tikTid >> 32) & 0xFFFFFFFFULL));
+                    outErr = ebuf;
+                    return false;
+                }
+                break;
+            }
         }
-        int32_t rd = FSAReadFile(fsa, buf, 1, sizeof(buf), fh, 0);
-        FSACloseFile(fsa, fh);
-        if (rd > 0) got = static_cast<size_t>(rd);
-    } else {
-        FILE* fp = std::fopen(tmdPath.c_str(), "rb");
-        if (!fp) {
-            outErr = wutlang::Tr("Bloqueado: no se encontro title.tmd valido.",
-                                 "Blocked: valid title.tmd not found.");
-            return false;
+    }
+
+    // 2. Revisar TMD del paquete (title.tmd / TITLE.TMD): Title ID en sigHeaderSize + 0x4C
+    const char* tmdNames[] = {"/title.tmd", "/TITLE.TMD"};
+    for (const char* tm : tmdNames) {
+        size_t got = ReadHeaderBytesSafe(dirPath + tm, useFsa, fsa, buf, sizeof(buf));
+        if (got >= 4) {
+            size_t sigSz = GetSigHeaderSize(Rd32BE(buf));
+            if (sigSz > 0 && got >= sigSz + 0x54) {
+                uint64_t tmdTid = Rd64BE(buf + sigSz + 0x4C);
+                outTid = tmdTid;
+                if (IsBlockedSystemTitleId(tmdTid)) {
+                    char ebuf[112];
+                    std::snprintf(ebuf, sizeof(ebuf),
+                                  wutlang::Tr("BLOQUEADO: Componente del sistema no permitido (%08X)",
+                                              "BLOCKED: System component not allowed (%08X)"),
+                                  static_cast<unsigned>((tmdTid >> 32) & 0xFFFFFFFFULL));
+                    outErr = ebuf;
+                    return false;
+                }
+                break;
+            }
         }
-        got = std::fread(buf, 1, sizeof(buf), fp);
-        std::fclose(fp);
     }
 
-    if (got < 0x194) {
-        outErr = wutlang::Tr("Bloqueado: title.tmd corrupto o incompleto.",
-                             "Blocked: corrupt or incomplete title.tmd.");
-        return false;
-    }
-
-    outTid = Rd64BE(buf + 0x18C);
-    if (!IsAllowedTitleId(outTid)) {
-        char ebuf[112];
-        std::snprintf(ebuf, sizeof(ebuf),
-                      wutlang::Tr("BLOQUEADO: Titulo del sistema no permitido (%08X)",
-                                  "BLOCKED: System title not allowed (%08X)"),
-                      static_cast<unsigned>((outTid >> 32) & 0xFFFFFFFFULL));
-        outErr = ebuf;
-        return false;
-    }
+    // Todo lo demas (juegos, updates, DLC, homebrew, ports, etc.) esta permitido
     return true;
 }
 
@@ -1177,14 +1237,16 @@ bool ScanSdPackages(AppState& st) {
             struct stat sbuf{};
             if (stat(fullFs.c_str(), &sbuf) != 0 || !S_ISDIR(sbuf.st_mode)) continue;
 
-            // Verificar title.tmd + proteccion anti-brick
+            // Verificar que contenga title.tmd o title.tik y que no sea titulo/ticket del sistema
+            struct stat ts1{}, ts2{};
+            bool hasWup = (stat((fullFs + "/title.tmd").c_str(), &ts1) == 0 ||
+                           stat((fullFs + "/TITLE.TMD").c_str(), &ts2) == 0);
+            if (!hasWup) continue;
+
             uint64_t tid = 0;
             std::string secErr;
             if (!ValidateTmdFileSafety(fullFs, false, -1, tid, secErr)) {
-                // Si tiene title.tmd pero es de sistema, contabilizar como bloqueado
-                std::string tmdChk = fullFs + "/title.tmd";
-                struct stat ts{};
-                if (stat(tmdChk.c_str(), &ts) == 0) ++blockedSysCount;
+                ++blockedSysCount;
                 continue;
             }
 
@@ -1669,7 +1731,7 @@ void DrawHomeUI(wutui::UiCanvas& ui, const AppState& st) {
     ui.FillRect(0, 94, wutui::LOGICAL_W, 2, wutui::COL_CYAN);
     ui.DrawGamepadIcon(28, 10);
     ui.DrawText(146, 16, "Wii U Transfer Tools", wutui::COL_WHITE, wutui::FontId::Header);
-    ui.DrawText(146, 58, wutlang::Tr("por El Diuca  *  Ver. 2.0.5", "by El Diuca  *  Ver. 2.0.5"),
+    ui.DrawText(146, 58, wutlang::Tr("por El Diuca  *  Ver. 2.0.6", "by El Diuca  *  Ver. 2.0.6"),
                 wutui::COL_CYAN_SUB, wutui::FontId::Body, 400);
 
     // Musica [R-Stick] (x=810..936)
@@ -1860,8 +1922,8 @@ void DrawUI(wutui::UiCanvas& ui, const AppState& st) {
 
     ui.DrawText(430, 18, "Wii U Transfer Tools", wutui::COL_WHITE, wutui::FontId::Title, 368);
     const char* subModeHint = fromSd
-        ? "SD:/install/  *  Ver. 2.0.5"
-        : wutlang::Tr("por El Diuca  *  Ver. 2.0.5", "by El Diuca  *  Ver. 2.0.5");
+        ? "SD:/install/  *  Ver. 2.0.6"
+        : wutlang::Tr("por El Diuca  *  Ver. 2.0.6", "by El Diuca  *  Ver. 2.0.6");
     ui.DrawText(430, 54, subModeHint, wutui::COL_CYAN_SUB, wutui::FontId::Small, 368);
 
     // Boton de Musica [R-Stick] o tactil (x=810..936)
@@ -3423,7 +3485,7 @@ public:
                 ssize_t n = recvfrom(udpSock_, buf, sizeof(buf) - 1, 0,
                                      reinterpret_cast<sockaddr*>(&from), &fromLen);
                 if (n > 0 && std::strncmp(buf, "WIIU_FIND_CONSOLE", 17) == 0) {
-                    const char* reply = "WIIU_CONSOLE_HERE|2.0.5";
+                    const char* reply = "WIIU_CONSOLE_HERE|2.0.6";
                     sendto(udpSock_, reply, std::strlen(reply), 0,
                            reinterpret_cast<sockaddr*>(&from), fromLen);
                 }

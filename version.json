@@ -1,11 +1,11 @@
 {
-  "version": "2.0.5",
+  "version": "2.0.6",
   "release_date": "2026-12-01",
   "author": "El Diuca",
   "repo": "https://github.com/supermafari007/WiiU-Transfer-Tools",
-  "wiiu_wuhb_url": "https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.5/WiiU_Transfer.wuhb",
-  "android_apk_url": "https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.5/WiiU_Transfer_Tools_Android.apk",
-  "pc_setup_url": "https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.5/WiiU_Transfer_Tools_Setup_v2.0.5.exe",
-  "notes": "Ver. 2.0.5: Rediseño 4 modos (SD, USB, Android, Red) con selector principal, deteccion en caliente USB/Android, teclado IP Manual, proteccion anti-brick contra titulos del sistema, correccion Android 16 (Honor), AOA y MulticastLock Wi-Fi.",
-  "notes_en": "Ver. 2.0.5: Redesigned 4-mode UI (SD, USB, Android, Network) with Home selector, USB/Android hot-plug & unplug, on-screen Manual IP keypad, strict anti-brick system-title blocker, Android 16 (Honor), AOA manifest, and Wi-Fi MulticastLock fixes."
+  "wiiu_wuhb_url": "https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.6/WiiU_Transfer.wuhb",
+  "android_apk_url": "https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.6/WiiU_Transfer_Tools_Android.apk",
+  "pc_setup_url": "https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.6/WiiU_Transfer_Tools_Setup_v2.0.6.exe",
+  "notes": "Ver. 2.0.6: Retirada la restriccion estricta que bloqueaba juegos validos en Modo Red (correccion DMA de lectura FSA + lista negra solo de tickets/componentes del sistema Wii U). Ahora permite instalar libremente juegos, updates, DLC, homebrew, ports y apps en NAND y USB, bloqueando unicamente apps y tickets del sistema.",
+  "notes_en": "Ver. 2.0.6: Removed overly strict whitelist that blocked valid games over Network Mode (fixed FSA DMA header read + switched to a system-ticket/component-only blacklist). Now freely installs games, updates, DLC, homebrew, ports, and apps to NAND/USB while blocking only Wii U/vWii system apps and system tickets."
 }

@@ -5,7 +5,7 @@
   &nbsp;
   <a href="README_ES.md"><img src="https://img.shields.io/badge/Idioma-Espa%C3%B1ol-1F2937?style=for-the-badge" alt="Español"></a>
   &nbsp;
-  <a href="https://github.com/supermafari007/WiiU-Transfer-Tools/releases/latest"><img src="https://img.shields.io/badge/Version-v2.0.5-17A95B?style=for-the-badge" alt="v2.0.5"></a>
+  <a href="https://github.com/supermafari007/WiiU-Transfer-Tools/releases/latest"><img src="https://img.shields.io/badge/Version-v2.0.6-17A95B?style=for-the-badge" alt="v2.0.6"></a>
   &nbsp;
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-3B82F6?style=for-the-badge" alt="GPLv3 License"></a>
 </p>
@@ -22,11 +22,11 @@
 
 ---
 
-## Preview (Ver. 2.0.5)
+## Preview (Ver. 2.0.6)
 
 | Wii U Console — 4-Mode Home Screen | Wii U Console — Mode Workspace (`USB` / `SD` / `Android` / `Network`) |
 |:---:|:---:|
-| ![Wii U Transfer Tools Home Screen v2.0.5](Imagenes/1_WiiU_Transfer_Tools_consola.png) | ![Wii U Transfer Tools Mode Workspace v2.0.5](Imagenes/7_WiiU_Transfer_Tools_USB.png) |
+| ![Wii U Transfer Tools Home Screen v2.0.6](Imagenes/1_WiiU_Transfer_Tools_consola.png) | ![Wii U Transfer Tools Mode Workspace v2.0.6](Imagenes/7_WiiU_Transfer_Tools_USB.png) |
 
 | Windows PC App (`.EXE` Standalone Installer) | Android 9–16 App (Direct USB AOA & Wi-Fi) |
 |:---:|:---:|
@@ -34,15 +34,15 @@
 
 ---
 
-## Download (Version 2.0.5)
+## Download (Version 2.0.6)
 
 | Platform | File | Description |
 | :--- | :--- | :--- |
-| **All-in-One Pack** | **[WiiU_Transfer_Tools_Pack_Completo_v2.0.5.zip](https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.5/WiiU_Transfer_Tools_Pack_Completo_v2.0.5.zip)** | Ready-to-copy SD folder (`wiiu/apps/` + Aroma plugin), PC Setup `.exe`, Android `.apk`, and EN/ES guide. |
-| **Wii U (Aroma)** | **[WiiU_Transfer.wuhb](https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.5/WiiU_Transfer.wuhb)** | Main console app. Copy to `SD:/wiiu/apps/WiiU_Transfer.wuhb`. |
-| **Aroma Auto-Updater** *(Recommended)* | **[WiiU_Transfer_Updater.wps](https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.5/WiiU_Transfer_Updater.wps)** | Background Aroma plugin. Copy to `SD:/wiiu/environments/aroma/plugins/`. Checks GitHub on Wii U Menu boot and applies staged updates automatically. |
-| **Windows PC (10 / 11)** | **[WiiU_Transfer_Tools_Setup_v2.0.5.exe](https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.5/WiiU_Transfer_Tools_Setup_v2.0.5.exe)** | Standalone installer with built-in uninstaller and live transfer progress. |
-| **Android (9 to 16)** | **[WiiU_Transfer_Tools_Android.apk](https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.5/WiiU_Transfer_Tools_Android.apk)** | Direct USB AOA (no USB Debugging needed) & Wi-Fi server. Compatible with Android 16 (Honor, Xiaomi, Samsung, Motorola). |
+| **All-in-One Pack** | **[WiiU_Transfer_Tools_Pack_Completo_v2.0.6.zip](https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.6/WiiU_Transfer_Tools_Pack_Completo_v2.0.6.zip)** | Ready-to-copy SD folder (`wiiu/apps/` + Aroma plugin), PC Setup `.exe`, Android `.apk`, and EN/ES guide. |
+| **Wii U (Aroma)** | **[WiiU_Transfer.wuhb](https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.6/WiiU_Transfer.wuhb)** | Main console app. Copy to `SD:/wiiu/apps/WiiU_Transfer.wuhb`. |
+| **Aroma Auto-Updater** *(Recommended)* | **[WiiU_Transfer_Updater.wps](https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.6/WiiU_Transfer_Updater.wps)** | Background Aroma plugin. Copy to `SD:/wiiu/environments/aroma/plugins/`. Checks GitHub on Wii U Menu boot and applies staged updates automatically. |
+| **Windows PC (10 / 11)** | **[WiiU_Transfer_Tools_Setup_v2.0.6.exe](https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.6/WiiU_Transfer_Tools_Setup_v2.0.6.exe)** | Standalone installer with built-in uninstaller and live transfer progress. |
+| **Android (9 to 16)** | **[WiiU_Transfer_Tools_Android.apk](https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.6/WiiU_Transfer_Tools_Android.apk)** | Direct USB AOA (no USB Debugging needed) & Wi-Fi server. Compatible with Android 16 (Honor, Xiaomi, Samsung, Motorola). |
 
 ---
 
@@ -60,15 +60,15 @@
 
 ## Safety & Anti-Brick Protection
 
-Wii U Transfer Tools is designed so it **cannot modify, overwrite, or corrupt Wii U system files or system tickets**:
+Wii U Transfer Tools protects your console from accidentally replacing or modifying **Wii U / vWii system apps and system components**:
 
-* Before every installation across all 4 modes, the console app inspects the 64-bit **Title ID** directly inside `title.tmd` (`0x18C`).
-* **Strict Whitelist — ONLY these title types are allowed:**
-  * `0x00050000` — Wii U Games, Homebrew Channels, 3DS Ports, Virtual Console & eShop titles
-  * `0x0005000E` — Game Updates / Patches
-  * `0x0005000C` — Game DLC / Add-on Content
-  * `0x00050002` — Game Demos
-* **Strictly Blocked:** System Applications (`0x00050010`), System Data (`0x0005001B`), System Applets (`0x00050030`), IOSU / OSv / vWii firmware, and any package missing a valid `title.tmd`. The app never touches `/vol/system`, `/vol/storage_slc01`, or `/vol/storage_mlc01/sys/`.
+* Before every installation across all 4 modes, the console app inspects both **system tickets (`title.tik`)** and **`title.tmd`** (supporting RSA-4096, RSA-2048, and ECDSA headers).
+* **Blocked System Titles ONLY:**
+  * `0x00050010` — Wii U System Applications (Wii U Menu, System Settings, Mii Maker, etc.)
+  * `0x0005001B` — Wii U System Data Archives
+  * `0x00050030` — Wii U System Applets
+  * `0x00050001` / `0x00000001` — IOSU / OSv / vWii Firmware & System Modules
+* **Everything Else Installs Freely (NAND & USB):** Retail & eShop games, game updates, DLC, homebrew apps, forwarders, 3DS ports, Virtual Console, and demos install normally with zero restrictions. The app never touches `/vol/system`, `/vol/storage_slc01`, or `/vol/storage_mlc01/sys/`.
 
 ---
 
