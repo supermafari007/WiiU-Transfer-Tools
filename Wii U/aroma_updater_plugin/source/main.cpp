@@ -28,7 +28,7 @@ WUPS_PLUGIN_NAME("Wii U Transfer Updater");
 WUPS_PLUGIN_DESCRIPTION("Actualiza WiiU_Transfer.wuhb en segundo plano desde GitHub, Android o PC cuando la app no esta en uso");
 WUPS_PLUGIN_VERSION("v1.0.0");
 WUPS_PLUGIN_AUTHOR("El Diuca");
-WUPS_PLUGIN_LICENSE("MIT");
+WUPS_PLUGIN_LICENSE("GPLv3");
 
 WUPS_USE_WUT_DEVOPTAB();
 

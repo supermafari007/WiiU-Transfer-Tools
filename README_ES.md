@@ -7,7 +7,7 @@
   &nbsp;
   <a href="https://github.com/supermafari007/WiiU-Transfer-Tools/releases/latest"><img src="https://img.shields.io/badge/Versi%C3%B3n-v2.0.5-17A95B?style=for-the-badge" alt="v2.0.5"></a>
   &nbsp;
-  <a href="LICENSE"><img src="https://img.shields.io/badge/Licencia-MIT-3B82F6?style=for-the-badge" alt="Licencia MIT"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/Licencia-GPLv3-3B82F6?style=for-the-badge" alt="Licencia GPLv3"></a>
 </p>
 
 <p align="center">
@@ -107,4 +107,4 @@ Wii U Transfer Tools existe gracias al trabajo de la comunidad open-source y hom
 
 ## Licencia
 
-Este proyecto es software de código abierto bajo la **Licencia MIT**. Consulta [LICENSE](LICENSE) para más detalles.
+Este proyecto es software libre de código abierto bajo la **Licencia Pública General de GNU v3.0 (GPLv3)**. Consulta [LICENSE](LICENSE) para más detalles.
