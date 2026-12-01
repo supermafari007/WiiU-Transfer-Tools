@@ -30,7 +30,7 @@
 
 | Programa para PC Windows (Instalador `.EXE`) | App Android 9–16 (USB Directo AOA y Wi-Fi) |
 |:---:|:---:|
-| ![Programa de Wii U Transfer Tools para PC](Imagenes/2_WiiU_Transfer_Tools_PC.png) | ![App Android Wii U Transfer Tools](Imagenes/6_WiiU_Transfer_Tools_Android_MTP.png) |
+| ![Programa de Wii U Transfer Tools para PC](Imagenes/2_WiiU_Transfer_Tools_PC_ES.png) | ![App Android Wii U Transfer Tools](Imagenes/6_WiiU_Transfer_Tools_Android_MTP.png) |
 
 ---
 
