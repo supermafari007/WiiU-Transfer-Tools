@@ -430,6 +430,7 @@ class WiiUTransferApp:
         self._remote_wuhb_url = DEFAULT_WUHB_URL
         self._remote_pc_setup_url = DEFAULT_PC_SETUP_URL
         self._remote_notes = ""
+        self._remote_notes_en = ""
         self._update_available = False
 
         local_ip = get_local_ip()
@@ -531,7 +532,7 @@ class WiiUTransferApp:
             self.lbl_update_banner.configure(
                 text=self._tr(
                     f"¡Nueva versión v{self._remote_version} disponible en GitHub! ({self._remote_notes or 'Mejoras disponibles'})",
-                    f"New version v{self._remote_version} available on GitHub! ({self._remote_notes or 'Improvements available'})",
+                    f"New version v{self._remote_version} available on GitHub! ({self._remote_notes_en or self._remote_notes or 'Improvements available'})",
                 )
             )
         self._refresh_packages()
@@ -659,20 +660,13 @@ class WiiUTransferApp:
             highlightbackground=COL_AMBER_BD,
             highlightthickness=1,
         )
-        self.lbl_update_banner = tk.Label(
-            self.update_banner,
-            text=self._tr("¡Nueva versión disponible en GitHub!", "New version available on GitHub!"),
-            bg=COL_AMBER_BG,
-            fg=COL_AMBER_TX,
-            font=("Segoe UI", 9, "bold"),
-        )
-        self.lbl_update_banner.pack(side="left", padx=14, pady=6)
+        # Empaquetar primero el botón a la derecha para que NUNCA se salga de la pantalla
         self.btn_banner_upd = RoundedButton(
             self.update_banner,
             text=self._tr("Actualizar ahora", "Update now"),
             command=self._open_about_dialog,
-            width=130,
-            height=26,
+            width=136,
+            height=28,
             radius=6,
             bg_outer=COL_AMBER_BG,
             fill=COL_AMBER_BD,
@@ -681,10 +675,26 @@ class WiiUTransferApp:
             fg="#111827",
             font=("Segoe UI", 9, "bold"),
         )
-        self.btn_banner_upd.pack(side="right", padx=12, pady=5)
+        self.btn_banner_upd.pack(side="right", padx=(10, 12), pady=6)
+        self.lbl_update_banner = tk.Label(
+            self.update_banner,
+            text=self._tr("¡Nueva versión disponible en GitHub!", "New version available on GitHub!"),
+            bg=COL_AMBER_BG,
+            fg=COL_AMBER_TX,
+            font=("Segoe UI", 9, "bold"),
+            anchor="w",
+            justify="left",
+            wraplength=760,
+        )
+        self.lbl_update_banner.pack(side="left", fill="x", expand=True, padx=(14, 6), pady=7)
+        self.update_banner.bind(
+            "<Configure>",
+            lambda e: self.lbl_update_banner.configure(wraplength=max(260, e.width - 185)),
+        )
 
         # Contenedor principal
         main = tk.Frame(self.root, bg=COL_BG)
+        self._main_container = main
         main.pack(fill="both", expand=True, padx=16, pady=12)
 
         # 2. Barra de control (tarjeta redondeada)
@@ -1100,6 +1110,7 @@ class WiiUTransferApp:
                 wuhb_url = str(data.get("wiiu_wuhb_url", DEFAULT_WUHB_URL)).strip()
                 setup_url = str(data.get("pc_setup_url", DEFAULT_PC_SETUP_URL)).strip()
                 notes = str(data.get("notes", "")).strip()
+                notes_en = str(data.get("notes_en", "")).strip()
                 newer = is_version_newer(APP_VERSION, rem_ver)
 
                 def on_ui() -> None:
@@ -1107,13 +1118,29 @@ class WiiUTransferApp:
                     self._remote_wuhb_url = wuhb_url or DEFAULT_WUHB_URL
                     self._remote_pc_setup_url = setup_url or DEFAULT_PC_SETUP_URL
                     self._remote_notes = notes
+                    self._remote_notes_en = notes_en
                     self._update_available = newer
                     if newer:
                         self.lbl_update_banner.configure(
-                            text=f"¡Nueva versión v{rem_ver} disponible en GitHub! ({notes or 'Mejoras disponibles'})"
+                            text=self._tr(
+                                f"¡Nueva versión v{rem_ver} disponible en GitHub! ({notes or 'Mejoras disponibles'})",
+                                f"New version v{rem_ver} available on GitHub! ({notes_en or notes or 'Improvements available'})",
+                            )
                         )
-                        self.update_banner.pack(fill="x", side="top", padx=16, pady=(8, 0))
-                        self._enqueue_log("OK", f"Nueva versión v{rem_ver} disponible en GitHub.")
+                        self.update_banner.pack(
+                            fill="x",
+                            side="top",
+                            padx=16,
+                            pady=(8, 0),
+                            before=self._main_container,
+                        )
+                        self._enqueue_log(
+                            "OK",
+                            self._tr(
+                                f"Nueva versión v{rem_ver} disponible en GitHub.",
+                                f"New version v{rem_ver} available on GitHub.",
+                            ),
+                        )
                     else:
                         self.update_banner.pack_forget()
                         if notify_if_up_to_date:
