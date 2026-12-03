@@ -5,7 +5,7 @@
   &nbsp;
   <a href="README_ES.md"><img src="https://img.shields.io/badge/Idioma-Espa%C3%B1ol-1F2937?style=for-the-badge" alt="Español"></a>
   &nbsp;
-  <a href="https://github.com/supermafari007/WiiU-Transfer-Tools/releases/latest"><img src="https://img.shields.io/badge/Version-v2.0.6-17A95B?style=for-the-badge" alt="v2.0.6"></a>
+  <a href="https://github.com/supermafari007/WiiU-Transfer-Tools/releases/latest"><img src="https://img.shields.io/badge/Version-v2.0.7-17A95B?style=for-the-badge" alt="v2.0.7"></a>
   &nbsp;
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-3B82F6?style=for-the-badge" alt="GPLv3 License"></a>
 </p>
@@ -22,11 +22,11 @@
 
 ---
 
-## Preview (Ver. 2.0.6)
+## Preview (Ver. 2.0.7)
 
 | Wii U Console — 4-Mode Home Screen | Wii U Console — Mode Workspace (`USB` / `SD` / `Android` / `Network`) |
 |:---:|:---:|
-| ![Wii U Transfer Tools Home Screen v2.0.6](Imagenes/1_WiiU_Transfer_Tools_consola.png) | ![Wii U Transfer Tools Mode Workspace v2.0.6](Imagenes/7_WiiU_Transfer_Tools_USB.png) |
+| ![Wii U Transfer Tools Home Screen v2.0.7](Imagenes/1_WiiU_Transfer_Tools_consola.png) | ![Wii U Transfer Tools Mode Workspace v2.0.7](Imagenes/7_WiiU_Transfer_Tools_USB.png) |
 
 | Windows PC App (`.EXE` Standalone Installer) | Android 9–16 App (Direct USB AOA & Wi-Fi) |
 |:---:|:---:|
@@ -34,15 +34,15 @@
 
 ---
 
-## Download (Version 2.0.6)
+## Download (Version 2.0.7)
 
 | Platform | File | Description |
 | :--- | :--- | :--- |
-| **All-in-One Pack** | **[WiiU_Transfer_Tools_Pack_Completo_v2.0.6.zip](https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.6/WiiU_Transfer_Tools_Pack_Completo_v2.0.6.zip)** | Ready-to-copy SD folder (`wiiu/apps/` + Aroma plugin), PC Setup `.exe`, Android `.apk`, and EN/ES guide. |
-| **Wii U (Aroma)** | **[WiiU_Transfer.wuhb](https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.6/WiiU_Transfer.wuhb)** | Main console app. Copy to `SD:/wiiu/apps/WiiU_Transfer.wuhb`. |
-| **Aroma Auto-Updater** *(Recommended)* | **[WiiU_Transfer_Updater.wps](https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.6/WiiU_Transfer_Updater.wps)** | Background Aroma plugin. Copy to `SD:/wiiu/environments/aroma/plugins/`. Checks GitHub on Wii U Menu boot and applies staged updates automatically. |
-| **Windows PC (10 / 11)** | **[WiiU_Transfer_Tools_Setup_v2.0.6.exe](https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.6/WiiU_Transfer_Tools_Setup_v2.0.6.exe)** | Standalone installer with built-in uninstaller and live transfer progress. |
-| **Android (9 to 16)** | **[WiiU_Transfer_Tools_Android.apk](https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.6/WiiU_Transfer_Tools_Android.apk)** | Direct USB AOA (no USB Debugging needed) & Wi-Fi server. Compatible with Android 16 (Honor, Xiaomi, Samsung, Motorola). |
+| **All-in-One Pack** | **[WiiU_Transfer_Tools_Pack_Completo_v2.0.7.zip](https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.7/WiiU_Transfer_Tools_Pack_Completo_v2.0.7.zip)** | Ready-to-copy SD folder (`wiiu/apps/` + Aroma plugin), PC Setup `.exe`, Android `.apk`, and EN/ES guide. |
+| **Wii U (Aroma)** | **[WiiU_Transfer.wuhb](https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.7/WiiU_Transfer.wuhb)** | Main console app. Copy to `SD:/wiiu/apps/WiiU_Transfer.wuhb`. |
+| **Aroma Auto-Updater** *(Recommended)* | **[WiiU_Transfer_Updater.wps](https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.7/WiiU_Transfer_Updater.wps)** | Background Aroma plugin. Copy to `SD:/wiiu/environments/aroma/plugins/`. Checks GitHub on Wii U Menu boot and applies staged updates automatically. |
+| **Windows PC (10 / 11)** | **[WiiU_Transfer_Tools_Setup_v2.0.7.exe](https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.7/WiiU_Transfer_Tools_Setup_v2.0.7.exe)** | Standalone installer with built-in uninstaller and live transfer progress. |
+| **Android (9 to 16)** | **[WiiU_Transfer_Tools_Android.apk](https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.7/WiiU_Transfer_Tools_Android.apk)** | Direct USB AOA (no USB Debugging needed) & Wi-Fi server. Compatible with Android 16 (Honor, Xiaomi, Samsung, Motorola). |
 
 ---
 

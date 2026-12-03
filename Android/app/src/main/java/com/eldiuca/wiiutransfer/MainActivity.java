@@ -71,12 +71,12 @@ import java.util.zip.ZipInputStream;
  */
 public class MainActivity extends Activity {
 
-    public static final String APP_VERSION = "2.0.6";
+    public static final String APP_VERSION = "2.0.7";
     public static final String GITHUB_REPO_URL = "https://github.com/supermafari007/WiiU-Transfer-Tools";
     public static final String COFFEE_URL = "https://www.paypal.com/ncp/payment/UVUJNYCRBZU3E";
     public static final String VERSION_JSON_URL = "https://raw.githubusercontent.com/supermafari007/WiiU-Transfer-Tools/main/version.json";
-    public static final String DEFAULT_APK_URL = "https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.6/WiiU_Transfer_Tools_Android.apk";
-    public static final String DEFAULT_WUHB_URL = "https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.6/WiiU_Transfer.wuhb";
+    public static final String DEFAULT_APK_URL = "https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.7/WiiU_Transfer_Tools_Android.apk";
+    public static final String DEFAULT_WUHB_URL = "https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.7/WiiU_Transfer.wuhb";
 
     // Paleta Oscura Oficial Wii U Transfer Tools
     private static final int COL_BG        = Color.parseColor("#0F141B");

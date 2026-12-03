@@ -447,7 +447,7 @@ private:
                         SendAoaString(prof.if_handle, 0, "El Diuca") &&
                         SendAoaString(prof.if_handle, 1, "Wii U Transfer Tools") &&
                         SendAoaString(prof.if_handle, 2, "Instalador USB directo de juegos Wii U") &&
-                        SendAoaString(prof.if_handle, 3, "2.0.6") &&
+                        SendAoaString(prof.if_handle, 3, "2.0.7") &&
                         SendAoaString(prof.if_handle, 4, "https://github.com/supermafari007/WiiU-Transfer-Tools") &&
                         SendAoaString(prof.if_handle, 5, "WIIU-TT-001");
 

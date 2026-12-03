@@ -1,11 +1,11 @@
 {
-  "version": "2.0.6",
-  "release_date": "2026-12-01",
+  "version": "2.0.7",
+  "release_date": "2026-12-02",
   "author": "El Diuca",
   "repo": "https://github.com/supermafari007/WiiU-Transfer-Tools",
-  "wiiu_wuhb_url": "https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.6/WiiU_Transfer.wuhb",
-  "android_apk_url": "https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.6/WiiU_Transfer_Tools_Android.apk",
-  "pc_setup_url": "https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.6/WiiU_Transfer_Tools_Setup_v2.0.6.exe",
-  "notes": "Fix Modo Red y bloqueo solo de sistema Wii U",
-  "notes_en": "Network Mode fix & system-only protection"
+  "wiiu_wuhb_url": "https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.7/WiiU_Transfer.wuhb",
+  "android_apk_url": "https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.7/WiiU_Transfer_Tools_Android.apk",
+  "pc_setup_url": "https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.7/WiiU_Transfer_Tools_Setup_v2.0.7.exe",
+  "notes": "Fix instalacion multiple por Red, nombres con tildes y verificacion MCP",
+  "notes_en": "Fix multi-game Network install, special chars & MCP verification"
 }

@@ -61,6 +61,20 @@ def format_bytes(num_bytes: int) -> str:
     return f"{gb:.2f} GB"
 
 
+def _resolve_wup_root(entry: Path) -> Path:
+    """Si el usuario extrajo doble carpeta (Juego/Juego [USA]/title.tmd), devuelve la carpeta real con title.tmd."""
+    try:
+        for child in entry.iterdir():
+            if child.is_file() and child.name.lower() == "title.tmd":
+                return entry
+        for f in entry.rglob("*"):
+            if f.is_file() and f.name.lower() == "title.tmd":
+                return f.parent
+    except OSError:
+        pass
+    return entry
+
+
 def scan_packages(root_dir: Path) -> list[dict]:
     """Escanea subcarpetas y devuelve {name, file_count, total_bytes, has_tmd}."""
     items: list[dict] = []
@@ -70,7 +84,8 @@ def scan_packages(root_dir: Path) -> list[dict]:
     for entry in sorted(root_dir.iterdir(), key=lambda p: p.name.lower()):
         if not entry.is_dir():
             continue
-        files = [f for f in entry.rglob("*") if f.is_file()]
+        wup_dir = _resolve_wup_root(entry)
+        files = [f for f in wup_dir.rglob("*") if f.is_file()]
         total_size = 0
         has_tmd = False
         for f in files:
@@ -112,9 +127,27 @@ def _send_packet(sock: socket.socket, status: int, payload: bytes = b"") -> int:
 
 
 def _safe_resolve(root: Path, rel_path: str) -> Optional[Path]:
-    rel_clean = rel_path.strip("/\\")
+    rel_clean = rel_path.strip("/\\").replace("\\", "/")
     base = root.resolve()
-    target = (base / rel_clean).resolve()
+    if not rel_clean:
+        return base
+    parts = [p for p in rel_clean.split("/") if p]
+    if not parts:
+        return base
+    pkg_entry = (base / parts[0]).resolve()
+    try:
+        pkg_entry.relative_to(base)
+    except ValueError:
+        return None
+    if pkg_entry.is_dir():
+        wup_root = _resolve_wup_root(pkg_entry).resolve()
+        try:
+            wup_root.relative_to(base)
+        except ValueError:
+            return None
+        target = (wup_root / "/".join(parts[1:])).resolve() if len(parts) > 1 else wup_root
+    else:
+        target = (base / rel_clean).resolve()
     try:
         target.relative_to(base)
     except ValueError:

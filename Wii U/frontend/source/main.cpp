@@ -63,7 +63,7 @@ constexpr uint32_t SOMEMOPT_BUF_SIZE = 0x200000;        // 2 MB para pool TCP ns
 constexpr uint32_t SOMEMOPT_STACK_SZ = 16 * 1024;
 constexpr uint32_t WRITER_STACK_SIZE = 32 * 1024;
 constexpr uint32_t UI_REFRESH_MS     = 450;
-constexpr const char* APP_VERSION_STR = "v2.0.6";
+constexpr const char* APP_VERSION_STR = "v2.0.7";
 
 wutaudio::AudioManager* gAudioMgr = nullptr;
 
@@ -1731,7 +1731,7 @@ void DrawHomeUI(wutui::UiCanvas& ui, const AppState& st) {
     ui.FillRect(0, 94, wutui::LOGICAL_W, 2, wutui::COL_CYAN);
     ui.DrawGamepadIcon(28, 10);
     ui.DrawText(146, 16, "Wii U Transfer Tools", wutui::COL_WHITE, wutui::FontId::Header);
-    ui.DrawText(146, 58, wutlang::Tr("por El Diuca  *  Ver. 2.0.6", "by El Diuca  *  Ver. 2.0.6"),
+    ui.DrawText(146, 58, wutlang::Tr("por El Diuca  *  Ver. 2.0.7", "by El Diuca  *  Ver. 2.0.7"),
                 wutui::COL_CYAN_SUB, wutui::FontId::Body, 400);
 
     // Musica [R-Stick] (x=810..936)
@@ -1922,8 +1922,8 @@ void DrawUI(wutui::UiCanvas& ui, const AppState& st) {
 
     ui.DrawText(430, 18, "Wii U Transfer Tools", wutui::COL_WHITE, wutui::FontId::Title, 368);
     const char* subModeHint = fromSd
-        ? "SD:/install/  *  Ver. 2.0.6"
-        : wutlang::Tr("por El Diuca  *  Ver. 2.0.6", "by El Diuca  *  Ver. 2.0.6");
+        ? "SD:/install/  *  Ver. 2.0.7"
+        : wutlang::Tr("por El Diuca  *  Ver. 2.0.7", "by El Diuca  *  Ver. 2.0.7");
     ui.DrawText(430, 54, subModeHint, wutui::COL_CYAN_SUB, wutui::FontId::Small, 368);
 
     // Boton de Musica [R-Stick] o tactil (x=810..936)
@@ -2370,54 +2370,132 @@ bool RunMcpInstallPhase(wutui::UiCanvas& ui,
     MCP_InstallSetTargetDevice(mcp, st.targetUsb ? MCP_INSTALL_TARGET_USB : MCP_INSTALL_TARGET_MLC);
     MCP_InstallSetTargetUsb(mcp, st.targetUsb ? 1 : 0);
 
-    auto* infoBuf = static_cast<MCPInstallTitleInfo*>(MEMAllocFromDefaultHeapEx(sizeof(MCPInstallTitleInfo), 0x40));
-    auto* progBuf = static_cast<MCPInstallProgress*>(MEMAllocFromDefaultHeapEx(sizeof(MCPInstallProgress), 0x40));
-    if (!infoBuf || !progBuf) {
+    auto* infoPreBuf = static_cast<MCPInstallInfo*>(MEMAllocFromDefaultHeapEx(sizeof(MCPInstallInfo), 0x40));
+    auto* infoBuf    = static_cast<MCPInstallTitleInfo*>(MEMAllocFromDefaultHeapEx(sizeof(MCPInstallTitleInfo), 0x40));
+    auto* progBuf    = static_cast<MCPInstallProgress*>(MEMAllocFromDefaultHeapEx(sizeof(MCPInstallProgress), 0x40));
+    auto* titleCheck = static_cast<MCPTitleListType*>(MEMAllocFromDefaultHeapEx(sizeof(MCPTitleListType), 0x40));
+    if (!infoPreBuf || !infoBuf || !progBuf || !titleCheck) {
+        if (infoPreBuf) MEMFreeToDefaultHeap(infoPreBuf);
         if (infoBuf) MEMFreeToDefaultHeap(infoBuf);
         if (progBuf) MEMFreeToDefaultHeap(progBuf);
+        if (titleCheck) MEMFreeToDefaultHeap(titleCheck);
         MCP_Close(mcp);
+        st.statusIsError = true;
         st.statusLine = wutlang::Tr("Memoria insuficiente para instalar.", "Not enough memory to install.");
         return false;
     }
+    std::memset(infoPreBuf, 0, sizeof(MCPInstallInfo));
     std::memset(infoBuf, 0, sizeof(MCPInstallTitleInfo));
     std::memset(progBuf, 0, sizeof(MCPInstallProgress));
+    std::memset(titleCheck, 0, sizeof(MCPTitleListType));
 
     bool ok = true;
-    MCPError mErr = MCP_InstallTitleAsync(mcp, mcpSourceDir.c_str(), infoBuf);
-    if (mErr < 0) {
+    // 1. Validacion sincrona previa en MCP: detecta al instante carpetas sin title.tmd, tickets malos o rutas invalidas
+    MCPError preErr = MCP_InstallGetInfo(mcp, mcpSourceDir.c_str(), infoPreBuf);
+    if (preErr < 0) {
         ok = false;
-        char ebuf[64];
-        std::snprintf(ebuf, sizeof(ebuf), "Error al instalar juego (%d)", mErr);
+        st.statusIsError = true;
+        char ebuf[96];
+        std::snprintf(ebuf, sizeof(ebuf),
+                      wutlang::Tr("Paquete WUP invalido o incompleto (0x%08X)",
+                                  "Invalid or incomplete WUP package (0x%08X)"),
+                      static_cast<unsigned int>(preErr));
         st.statusLine = ebuf;
-    } else {
-        while (true) {
-            if (!PollCancelAndRender(ui, st, input, lastDrawTicks)) {
-                MCP_InstallTitleAbort(mcp);
-                outCancelled = true;
-                ok = false;
-                break;
-            }
-            MCPError pErr = MCP_InstallGetProgress(mcp, progBuf);
-            if (pErr == 0) {
-                if (progBuf->inProgress == 0) break;
-                if (progBuf->sizeTotal > 0) {
-                    float mcpRatio = static_cast<float>(progBuf->sizeProgress) /
-                                     static_cast<float>(progBuf->sizeTotal);
-                    st.progress = baseProg + progSpan * mcpRatio;
+        st.subStatusLine = wutlang::Tr("Verifica title.tmd, title.tik y que no haya subcarpetas dobles.",
+                                       "Check title.tmd, title.tik and avoid nested subfolders.");
+    }
+
+    bool sawInProgress = false;
+    if (ok) {
+        MCPError mErr = MCP_InstallTitleAsync(mcp, mcpSourceDir.c_str(), infoBuf);
+        if (mErr < 0) {
+            ok = false;
+            st.statusIsError = true;
+            char ebuf[96];
+            std::snprintf(ebuf, sizeof(ebuf),
+                          wutlang::Tr("Error al iniciar instalacion (0x%08X)",
+                                      "Failed to start install (0x%08X)"),
+                          static_cast<unsigned int>(mErr));
+            st.statusLine = ebuf;
+        } else {
+            // Dar tiempo a IOSU MCP para arrancar antes de consultar progreso (evita race condition)
+            OSSleepTicks(OSMillisecondsToTicks(100));
+            OSTime mcpStart = OSGetSystemTime();
+
+            while (true) {
+                if (!PollCancelAndRender(ui, st, input, lastDrawTicks)) {
+                    MCP_InstallTitleAbort(mcp);
+                    outCancelled = true;
+                    ok = false;
+                    break;
                 }
-            } else if (pErr < 0) {
-                ok = false;
-                char ebuf[64];
-                std::snprintf(ebuf, sizeof(ebuf), "Error durante la instalacion (%d)", pErr);
-                st.statusLine = ebuf;
-                break;
+                MCPError pErr = MCP_InstallGetProgress(mcp, progBuf);
+                if (pErr == 0) {
+                    if (progBuf->inProgress != 0) {
+                        sawInProgress = true;
+                        if (progBuf->sizeTotal > 0) {
+                            float mcpRatio = static_cast<float>(progBuf->sizeProgress) /
+                                             static_cast<float>(progBuf->sizeTotal);
+                            st.progress = baseProg + progSpan * mcpRatio;
+                        }
+                    } else {
+                        if (sawInProgress) {
+                            break;
+                        }
+                        // Si es un titulo muy pequeno que termino en <100ms, comprobar si ya quedo registrado
+                        if (tid != 0 && MCP_GetTitleInfo(mcp, tid, titleCheck) == 0) {
+                            sawInProgress = true;
+                            break;
+                        }
+                        if (OSTicksToMilliseconds(OSGetSystemTime() - mcpStart) >= 1800) {
+                            break;
+                        }
+                    }
+                } else if (pErr < 0) {
+                    ok = false;
+                    st.statusIsError = true;
+                    char ebuf[96];
+                    std::snprintf(ebuf, sizeof(ebuf),
+                                  wutlang::Tr("Error durante la instalacion (0x%08X)",
+                                              "Error during installation (0x%08X)"),
+                                  static_cast<unsigned int>(pErr));
+                    st.statusLine = ebuf;
+                    break;
+                }
+                OSSleepTicks(OSMillisecondsToTicks(40));
             }
-            OSSleepTicks(OSMillisecondsToTicks(30));
         }
     }
 
+    // 2. Verificacion real post-instalacion: confirmar que el titulo quedo registrado en Wii U
+    if (ok && !outCancelled) {
+        OSSleepTicks(OSMillisecondsToTicks(150));
+        if (tid != 0) {
+            std::memset(titleCheck, 0, sizeof(MCPTitleListType));
+            MCPError verErr = MCP_GetTitleInfo(mcp, tid, titleCheck);
+            if (verErr < 0) {
+                ok = false;
+                st.statusIsError = true;
+                st.statusLine = wutlang::Tr("Fallo al registrar en Wii U (revisa sigpatches/ticket).",
+                                            "Failed to register on Wii U (check sigpatches/ticket).");
+                char tbuf[64];
+                std::snprintf(tbuf, sizeof(tbuf), "TID: %016llX  (0x%08X)",
+                              static_cast<unsigned long long>(tid),
+                              static_cast<unsigned int>(verErr));
+                st.subStatusLine = tbuf;
+            }
+        } else if (!sawInProgress) {
+            ok = false;
+            st.statusIsError = true;
+            st.statusLine = wutlang::Tr("MCP no pudo completar la instalacion.",
+                                        "MCP could not complete installation.");
+        }
+    }
+
+    MEMFreeToDefaultHeap(infoPreBuf);
     MEMFreeToDefaultHeap(infoBuf);
     MEMFreeToDefaultHeap(progBuf);
+    MEMFreeToDefaultHeap(titleCheck);
     MCP_Close(mcp);
     return ok;
 }
@@ -2569,7 +2647,7 @@ bool RunSinglePackageInstall(wutui::UiCanvas& ui,
                 return false;
             }
         }
-        stageFsDir = stagingBase + "/" + pkgName;
+        stageFsDir = stagingBase + "/pkg";
         stageMcpDir = stageFsDir;
     } else {
         if (!st.sdMounted) {
@@ -2605,8 +2683,8 @@ bool RunSinglePackageInstall(wutui::UiCanvas& ui,
                 return false;
             }
         }
-        stageFsDir  = std::string(SD_TMP_BASE_FS) + "/" + pkgName;
-        stageMcpDir = std::string(SD_TMP_BASE_MCP) + "/" + pkgName;
+        stageFsDir  = std::string(SD_TMP_BASE_FS) + "/pkg";
+        stageMcpDir = std::string(SD_TMP_BASE_MCP) + "/pkg";
     }
 
     if (!PollCancelAndRender(ui, st, input, lastDrawTicks)) {
@@ -3485,7 +3563,7 @@ public:
                 ssize_t n = recvfrom(udpSock_, buf, sizeof(buf) - 1, 0,
                                      reinterpret_cast<sockaddr*>(&from), &fromLen);
                 if (n > 0 && std::strncmp(buf, "WIIU_FIND_CONSOLE", 17) == 0) {
-                    const char* reply = "WIIU_CONSOLE_HERE|2.0.6";
+                    const char* reply = "WIIU_CONSOLE_HERE|2.0.7";
                     sendto(udpSock_, reply, std::strlen(reply), 0,
                            reinterpret_cast<sockaddr*>(&from), fromLen);
                 }
@@ -3901,11 +3979,18 @@ int main() {
                 st.subStatusLine.clear();
                 PresentDoubleBuffered(ui, st);
                 if (DiscoverServer(st)) {
-                    FetchPackageList(st);
-                    st.statusIsSuccess = true;
-                    st.statusLine = std::string(wutlang::Tr("Conectado por Red a ", "Connected over Network to ")) + st.serverHost;
-                    st.subStatusLine = std::to_string(st.pkgs.size()) +
-                                       wutlang::Tr(" juego(s) encontrado(s).", " game(s) found.");
+                    if (FetchPackageList(st)) {
+                        st.statusIsSuccess = true;
+                        st.statusLine = std::string(wutlang::Tr("Conectado por Red a ", "Connected over Network to ")) + st.serverHost;
+                        st.subStatusLine = std::to_string(st.pkgs.size()) +
+                                           wutlang::Tr(" juego(s) encontrado(s).", " game(s) found.");
+                    } else {
+                        st.statusIsError = true;
+                        st.statusLine = wutlang::Tr("PC detectado, pero fallo la conexion TCP (7331).",
+                                                    "PC found, but TCP connection failed (port 7331).");
+                        st.subStatusLine = wutlang::Tr("Permite el puerto 7331 en el Firewall o pulsa [X] IP Manual.",
+                                                       "Allow port 7331 in Windows Firewall or press [X] Manual IP.");
+                    }
                 } else {
                     st.statusIsError = true;
                     st.statusLine = wutlang::Tr("No se encontro PC ni Android en la Red.",
