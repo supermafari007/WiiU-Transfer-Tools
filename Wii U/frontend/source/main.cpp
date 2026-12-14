@@ -63,7 +63,7 @@ constexpr uint32_t SOMEMOPT_BUF_SIZE = 0x200000;        // 2 MB para pool TCP ns
 constexpr uint32_t SOMEMOPT_STACK_SZ = 16 * 1024;
 constexpr uint32_t WRITER_STACK_SIZE = 32 * 1024;
 constexpr uint32_t UI_REFRESH_MS     = 450;
-constexpr const char* APP_VERSION_STR = "v2.0.7";
+constexpr const char* APP_VERSION_STR = "v2.0.8";
 
 wutaudio::AudioManager* gAudioMgr = nullptr;
 
@@ -1127,7 +1127,10 @@ void UpdateAllFreeSpace(AppState& st) {
         st.sdFreeBytes = sdFree;
     }
 
-    const char* usbCandidates[] = {"/vol/storage_usb01", "/vol/storage_usb02"};
+    const char* usbCandidates[] = {
+        "/vol/storage_usb01", "/vol/storage_usb02",
+        "/vol/storage_usb03", "/vol/storage_usb04"
+    };
     for (const char* cand : usbCandidates) {
         uint64_t freeB = 0;
         if (FSAGetFreeSpaceSize(st.fsaHandle, cand, &freeB) >= 0) {
@@ -1731,7 +1734,7 @@ void DrawHomeUI(wutui::UiCanvas& ui, const AppState& st) {
     ui.FillRect(0, 94, wutui::LOGICAL_W, 2, wutui::COL_CYAN);
     ui.DrawGamepadIcon(28, 10);
     ui.DrawText(146, 16, "Wii U Transfer Tools", wutui::COL_WHITE, wutui::FontId::Header);
-    ui.DrawText(146, 58, wutlang::Tr("por El Diuca  *  Ver. 2.0.7", "by El Diuca  *  Ver. 2.0.7"),
+    ui.DrawText(146, 58, wutlang::Tr("por El Diuca  *  Ver. 2.0.8", "by El Diuca  *  Ver. 2.0.8"),
                 wutui::COL_CYAN_SUB, wutui::FontId::Body, 400);
 
     // Musica [R-Stick] (x=810..936)
@@ -1922,8 +1925,8 @@ void DrawUI(wutui::UiCanvas& ui, const AppState& st) {
 
     ui.DrawText(430, 18, "Wii U Transfer Tools", wutui::COL_WHITE, wutui::FontId::Title, 368);
     const char* subModeHint = fromSd
-        ? "SD:/install/  *  Ver. 2.0.7"
-        : wutlang::Tr("por El Diuca  *  Ver. 2.0.7", "by El Diuca  *  Ver. 2.0.7");
+        ? "SD:/install/  *  Ver. 2.0.8"
+        : wutlang::Tr("por El Diuca  *  Ver. 2.0.8", "by El Diuca  *  Ver. 2.0.8");
     ui.DrawText(430, 54, subModeHint, wutui::COL_CYAN_SUB, wutui::FontId::Small, 368);
 
     // Boton de Musica [R-Stick] o tactil (x=810..936)
@@ -3563,7 +3566,7 @@ public:
                 ssize_t n = recvfrom(udpSock_, buf, sizeof(buf) - 1, 0,
                                      reinterpret_cast<sockaddr*>(&from), &fromLen);
                 if (n > 0 && std::strncmp(buf, "WIIU_FIND_CONSOLE", 17) == 0) {
-                    const char* reply = "WIIU_CONSOLE_HERE|2.0.7";
+                    const char* reply = "WIIU_CONSOLE_HERE|2.0.8";
                     sendto(udpSock_, reply, std::strlen(reply), 0,
                            reinterpret_cast<sockaddr*>(&from), fromLen);
                 }

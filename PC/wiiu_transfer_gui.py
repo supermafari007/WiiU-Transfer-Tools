@@ -32,13 +32,13 @@ from transfer_server import (
 )
 from ui_assets import ensure_pc_assets, make_rounded_corners_9slice, make_rounded_rect_img
 
-APP_VERSION = "2.0.7"
+APP_VERSION = "2.0.8"
 GITHUB_REPO_URL = "https://github.com/supermafari007/WiiU-Transfer-Tools"
 COFFEE_URL = "https://www.paypal.com/ncp/payment/UVUJNYCRBZU3E"
 VERSION_JSON_URL = "https://raw.githubusercontent.com/supermafari007/WiiU-Transfer-Tools/main/version.json"
 RAW_PC_BASE_URL = "https://raw.githubusercontent.com/supermafari007/WiiU-Transfer-Tools/main/PC"
-DEFAULT_WUHB_URL = "https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.7/WiiU_Transfer.wuhb"
-DEFAULT_PC_SETUP_URL = "https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.7/WiiU_Transfer_Tools_Setup_v2.0.7.exe"
+DEFAULT_WUHB_URL = "https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.8/WiiU_Transfer.wuhb"
+DEFAULT_PC_SETUP_URL = "https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.8/WiiU_Transfer_Tools_Setup_v2.0.8.exe"
 
 
 def _prefs_file() -> Path:

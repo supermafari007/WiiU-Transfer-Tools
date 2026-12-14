@@ -513,7 +513,18 @@ public:
             }
         }
 
-        const char* candidates[] = {"/dev/usb01", "/dev/usb02", "/dev/usb03", "/dev/usb04"};
+        // Soportar ISFShax + Stroopwafel (sdusb / wafel_usb_partition) y discos multi-particion:
+        // Recorrer TODOS los dispositivos (/dev/usb01../dev/usb08) y TODAS sus particiones (MBR y GPT),
+        // priorizando particiones USB reales con paquetes WUP y omitiendo la particion de SD emulada.
+        const char* candidates[] = {
+            "/dev/usb01", "/dev/usb02", "/dev/usb03", "/dev/usb04",
+            "/dev/usb05", "/dev/usb06", "/dev/usb07", "/dev/usb08"
+        };
+
+        const char* bestDev = nullptr;
+        uint64_t bestLba = 0;
+        int bestScore = 0;
+        bool sawEmulatedSdOnly = false;
 
         for (const char* dev : candidates) {
             if (!raw_.Open(rawClient, dev)) continue;
@@ -524,14 +535,14 @@ public:
                 continue;
             }
 
-            // 1. Superfloppy (BPB directo en LBA 0: FAT12/16/32, exFAT o NTFS)
+            std::vector<uint64_t> partLbas;
+
+            // 1. Superfloppy (BPB directo en LBA 0)
             if (TryParseVolumeBpb(0)) {
-                mounted_ = true;
-                outDevPath = dev;
-                return true;
+                partLbas.push_back(0);
             }
 
-            // 2. MBR (firma estandar 0x55 0xAA o UStealth 0x55 0xAB)
+            // 2. MBR (firma estandar 0x55 0xAA o UStealth 0x55 0xAB) + GPT
             bool validMbrSig = (sec0[510] == 0x55 && (sec0[511] == 0xAA || sec0[511] == 0xAB));
             if (validMbrSig) {
                 bool isGpt = false;
@@ -545,25 +556,56 @@ public:
                         continue;
                     }
                     if (ptype == 0 || firstLba == 0 || secCount == 0) continue;
-                    if (TryParseVolumeBpb(firstLba)) {
-                        mounted_ = true;
-                        outDevPath = dev;
-                        return true;
-                    }
+                    partLbas.push_back(firstLba);
+                }
+                if (isGpt) {
+                    CollectGptPartitionLbas(partLbas);
+                }
+            }
+
+            for (uint64_t lba : partLbas) {
+                if (!TryParseVolumeBpb(lba)) continue;
+
+                mounted_ = true;
+                bool isSd = IsEmulatedSdPartition();
+                std::vector<UsbPkg> tmpPkgs;
+                ScanWupPackages(tmpPkgs);
+                size_t pkgCount = tmpPkgs.size();
+                mounted_ = false;
+
+                int score = 0;
+                if (!isSd && pkgCount > 0) {
+                    score = 3000 + static_cast<int>(std::min<size_t>(pkgCount, 900));
+                } else if (!isSd) {
+                    score = 2000;
+                } else if (pkgCount > 0) {
+                    score = 1000 + static_cast<int>(std::min<size_t>(pkgCount, 900));
+                } else {
+                    sawEmulatedSdOnly = true;
                 }
 
-                // 3. GPT (si se detecto MBR protector 0xEE)
-                if (isGpt && ProbeGptPartitions()) {
-                    mounted_ = true;
-                    outDevPath = dev;
-                    return true;
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestDev = dev;
+                    bestLba = lba;
                 }
             }
 
             raw_.Close();
         }
 
-        outDiag = "Sin Memoria USB (exFAT / FAT32 / NTFS / FAT).";
+        if (bestDev && bestScore > 0) {
+            if (raw_.Open(rawClient, bestDev) && TryParseVolumeBpb(bestLba)) {
+                mounted_ = true;
+                outDevPath = bestDev;
+                return true;
+            }
+            raw_.Close();
+        }
+
+        outDiag = sawEmulatedSdOnly
+            ? "SD emulada (ISFShax) omitida. Conecta un USB con juegos."
+            : "Sin Memoria USB (exFAT / FAT32 / NTFS / FAT).";
         return false;
     }
 
@@ -624,20 +666,39 @@ public:
     }
 
 private:
-    bool ProbeGptPartitions() {
+    bool IsEmulatedSdPartition() {
+        std::vector<DirEntry> rootEntries;
+        if (!ListRootDirectory(rootEntries)) return false;
+        for (const auto& e : rootEntries) {
+            if (e.isDir && EqualsCI(e.name, "wiiu")) {
+                std::vector<DirEntry> sub;
+                if (!ListSubDirectory(e, sub)) return false;
+                for (const auto& c : sub) {
+                    if (c.isDir && (EqualsCI(c.name, "environments") ||
+                                    EqualsCI(c.name, "apps") ||
+                                    EqualsCI(c.name, "payloads"))) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    void CollectGptPartitionLbas(std::vector<uint64_t>& outLbas) {
         uint8_t hdr[kSectorSize]{};
-        if (!raw_.ReadSectors(1, 1, hdr)) return false;
-        if (std::memcmp(hdr, "EFI PART", 8) != 0) return false;
+        if (!raw_.ReadSectors(1, 1, hdr)) return;
+        if (std::memcmp(hdr, "EFI PART", 8) != 0) return;
 
         uint64_t partLba = Rd64LE(hdr + 72);
         uint32_t numParts = std::min<uint32_t>(Rd32LE(hdr + 80), 32);
         uint32_t entSize  = Rd32LE(hdr + 84);
-        if (entSize < 128 || entSize > 512 || numParts == 0) return false;
+        if (entSize < 128 || entSize > 512 || numParts == 0) return;
 
         uint32_t totalBytes = numParts * entSize;
         uint32_t sectors = (totalBytes + kSectorSize - 1) / kSectorSize;
         std::vector<uint8_t> table(static_cast<size_t>(sectors) * kSectorSize);
-        if (!raw_.ReadSectors(partLba, sectors, table.data())) return false;
+        if (!raw_.ReadSectors(partLba, sectors, table.data())) return;
 
         for (uint32_t i = 0; i < numParts; ++i) {
             const uint8_t* pe = table.data() + static_cast<size_t>(i) * entSize;
@@ -651,11 +712,8 @@ private:
             uint64_t lastLba  = Rd64LE(pe + 40);
             if (firstLba == 0 || lastLba <= firstLba) continue;
 
-            if (TryParseVolumeBpb(firstLba)) {
-                return true;
-            }
+            outLbas.push_back(firstLba);
         }
-        return false;
     }
 
     bool TryParseVolumeBpb(uint64_t partLba) {
