@@ -1,11 +1,11 @@
 {
-  "version": "2.0.8",
+  "version": "2.0.9",
   "release_date": "2026-12-14",
   "author": "El Diuca",
   "repo": "https://github.com/supermafari007/WiiU-Transfer-Tools",
-  "wiiu_wuhb_url": "https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.8/WiiU_Transfer.wuhb",
-  "android_apk_url": "https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.8/WiiU_Transfer_Tools_Android.apk",
-  "pc_setup_url": "https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.8/WiiU_Transfer_Tools_Setup_v2.0.8.exe",
-  "notes": "Soporte ISFShax/Stroopwafel (SD en USB) y USB multi-particion",
-  "notes_en": "ISFShax/Stroopwafel (SD-on-USB) & multi-partition USB support"
+  "wiiu_wuhb_url": "https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.9/WiiU_Transfer.wuhb",
+  "android_apk_url": "https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.9/WiiU_Transfer_Tools_Android.apk",
+  "pc_setup_url": "https://github.com/supermafari007/WiiU-Transfer-Tools/releases/download/v2.0.9/WiiU_Transfer_Tools_Setup_v2.0.9.exe",
+  "notes": "Fix definitivo error 0xFFFBFFFE al 100% (callback real de MCP)",
+  "notes_en": "Fix 0xFFFBFFFE error at 100% (real IOSU MCP async callback)"
 }

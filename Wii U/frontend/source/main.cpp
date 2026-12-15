@@ -36,6 +36,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -63,7 +64,7 @@ constexpr uint32_t SOMEMOPT_BUF_SIZE = 0x200000;        // 2 MB para pool TCP ns
 constexpr uint32_t SOMEMOPT_STACK_SZ = 16 * 1024;
 constexpr uint32_t WRITER_STACK_SIZE = 32 * 1024;
 constexpr uint32_t UI_REFRESH_MS     = 450;
-constexpr const char* APP_VERSION_STR = "v2.0.8";
+constexpr const char* APP_VERSION_STR = "v2.0.9";
 
 wutaudio::AudioManager* gAudioMgr = nullptr;
 
@@ -1734,7 +1735,7 @@ void DrawHomeUI(wutui::UiCanvas& ui, const AppState& st) {
     ui.FillRect(0, 94, wutui::LOGICAL_W, 2, wutui::COL_CYAN);
     ui.DrawGamepadIcon(28, 10);
     ui.DrawText(146, 16, "Wii U Transfer Tools", wutui::COL_WHITE, wutui::FontId::Header);
-    ui.DrawText(146, 58, wutlang::Tr("por El Diuca  *  Ver. 2.0.8", "by El Diuca  *  Ver. 2.0.8"),
+    ui.DrawText(146, 58, wutlang::Tr("por El Diuca  *  Ver. 2.0.9", "by El Diuca  *  Ver. 2.0.9"),
                 wutui::COL_CYAN_SUB, wutui::FontId::Body, 400);
 
     // Musica [R-Stick] (x=810..936)
@@ -1925,8 +1926,8 @@ void DrawUI(wutui::UiCanvas& ui, const AppState& st) {
 
     ui.DrawText(430, 18, "Wii U Transfer Tools", wutui::COL_WHITE, wutui::FontId::Title, 368);
     const char* subModeHint = fromSd
-        ? "SD:/install/  *  Ver. 2.0.8"
-        : wutlang::Tr("por El Diuca  *  Ver. 2.0.8", "by El Diuca  *  Ver. 2.0.8");
+        ? "SD:/install/  *  Ver. 2.0.9"
+        : wutlang::Tr("por El Diuca  *  Ver. 2.0.9", "by El Diuca  *  Ver. 2.0.9");
     ui.DrawText(430, 54, subModeHint, wutui::COL_CYAN_SUB, wutui::FontId::Small, 368);
 
     // Boton de Musica [R-Stick] o tactil (x=810..936)
@@ -2328,6 +2329,19 @@ bool PollCancelAndRender(wutui::UiCanvas& ui,
     return true;
 }
 
+struct McpAsyncData {
+    std::atomic<bool> processing{true};
+    std::atomic<int32_t> err{0};
+};
+
+static void McpInstallCallback(MCPError err, void* rawData) {
+    auto* data = static_cast<McpAsyncData*>(rawData);
+    if (!data) return;
+    int32_t expected = 0;
+    data->err.compare_exchange_strong(expected, static_cast<int32_t>(err));
+    data->processing.store(false);
+}
+
 bool RunMcpInstallPhase(wutui::UiCanvas& ui,
                         AppState& st,
                         InputManager& input,
@@ -2371,30 +2385,29 @@ bool RunMcpInstallPhase(wutui::UiCanvas& ui,
     }
 
     MCP_InstallSetTargetDevice(mcp, st.targetUsb ? MCP_INSTALL_TARGET_USB : MCP_INSTALL_TARGET_MLC);
-    MCP_InstallSetTargetUsb(mcp, st.targetUsb ? 1 : 0);
+    if (st.targetUsb) {
+        int usbIdx = (st.usbMountRoot == "/vol/storage_usb02") ? 2 : 1;
+        MCP_InstallSetTargetUsb(mcp, usbIdx);
+    } else {
+        MCP_InstallSetTargetUsb(mcp, 0);
+    }
 
-    auto* infoPreBuf = static_cast<MCPInstallInfo*>(MEMAllocFromDefaultHeapEx(sizeof(MCPInstallInfo), 0x40));
-    auto* infoBuf    = static_cast<MCPInstallTitleInfo*>(MEMAllocFromDefaultHeapEx(sizeof(MCPInstallTitleInfo), 0x40));
-    auto* progBuf    = static_cast<MCPInstallProgress*>(MEMAllocFromDefaultHeapEx(sizeof(MCPInstallProgress), 0x40));
-    auto* titleCheck = static_cast<MCPTitleListType*>(MEMAllocFromDefaultHeapEx(sizeof(MCPTitleListType), 0x40));
-    if (!infoPreBuf || !infoBuf || !progBuf || !titleCheck) {
-        if (infoPreBuf) MEMFreeToDefaultHeap(infoPreBuf);
+    auto* infoBuf = static_cast<MCPInstallTitleInfo*>(MEMAllocFromDefaultHeapEx(sizeof(MCPInstallTitleInfo), 0x40));
+    auto* progBuf = static_cast<MCPInstallProgress*>(MEMAllocFromDefaultHeapEx(sizeof(MCPInstallProgress), 0x40));
+    if (!infoBuf || !progBuf) {
         if (infoBuf) MEMFreeToDefaultHeap(infoBuf);
         if (progBuf) MEMFreeToDefaultHeap(progBuf);
-        if (titleCheck) MEMFreeToDefaultHeap(titleCheck);
         MCP_Close(mcp);
         st.statusIsError = true;
         st.statusLine = wutlang::Tr("Memoria insuficiente para instalar.", "Not enough memory to install.");
         return false;
     }
-    std::memset(infoPreBuf, 0, sizeof(MCPInstallInfo));
     std::memset(infoBuf, 0, sizeof(MCPInstallTitleInfo));
     std::memset(progBuf, 0, sizeof(MCPInstallProgress));
-    std::memset(titleCheck, 0, sizeof(MCPTitleListType));
 
     bool ok = true;
-    // 1. Validacion sincrona previa en MCP: detecta al instante carpetas sin title.tmd, tickets malos o rutas invalidas
-    MCPError preErr = MCP_InstallGetInfo(mcp, mcpSourceDir.c_str(), infoPreBuf);
+    // 1. Validacion sincrona previa en MCP (usa la misma estructura infoBuf alineada a 0x40)
+    MCPError preErr = MCP_InstallGetInfo(mcp, mcpSourceDir.c_str(), reinterpret_cast<MCPInstallInfo*>(infoBuf));
     if (preErr < 0) {
         ok = false;
         st.statusIsError = true;
@@ -2408,10 +2421,19 @@ bool RunMcpInstallPhase(wutui::UiCanvas& ui,
                                        "Check title.tmd, title.tik and avoid nested subfolders.");
     }
 
-    bool sawInProgress = false;
+    McpAsyncData mcpData{};
     if (ok) {
+        // 2. Registrar callback real de IOSU/coreinit en los primeros 8 bytes de MCPInstallTitleInfo (igual que NUSspli)
+        mcpData.processing.store(true);
+        mcpData.err.store(0);
+        auto* cbPtr = reinterpret_cast<uint32_t*>(infoBuf);
+        cbPtr[0] = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(&McpInstallCallback));
+        cbPtr[1] = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(&mcpData));
+        DCFlushRange(infoBuf, sizeof(MCPInstallTitleInfo));
+
         MCPError mErr = MCP_InstallTitleAsync(mcp, mcpSourceDir.c_str(), infoBuf);
         if (mErr < 0) {
+            mcpData.processing.store(false);
             ok = false;
             st.statusIsError = true;
             char ebuf[96];
@@ -2421,84 +2443,90 @@ bool RunMcpInstallPhase(wutui::UiCanvas& ui,
                           static_cast<unsigned int>(mErr));
             st.statusLine = ebuf;
         } else {
-            // Dar tiempo a IOSU MCP para arrancar antes de consultar progreso (evita race condition)
-            OSSleepTicks(OSMillisecondsToTicks(100));
-            OSTime mcpStart = OSGetSystemTime();
+            bool abortSent = false;
+            OSTime abortTicks = 0;
 
-            while (true) {
-                if (!PollCancelAndRender(ui, st, input, lastDrawTicks)) {
+            while (mcpData.processing.load()) {
+                if (!abortSent && !PollCancelAndRender(ui, st, input, lastDrawTicks)) {
                     MCP_InstallTitleAbort(mcp);
                     outCancelled = true;
                     ok = false;
-                    break;
+                    abortSent = true;
+                    abortTicks = OSGetSystemTime();
                 }
-                MCPError pErr = MCP_InstallGetProgress(mcp, progBuf);
-                if (pErr == 0) {
-                    if (progBuf->inProgress != 0) {
-                        sawInProgress = true;
-                        if (progBuf->sizeTotal > 0) {
-                            float mcpRatio = static_cast<float>(progBuf->sizeProgress) /
-                                             static_cast<float>(progBuf->sizeTotal);
-                            st.progress = baseProg + progSpan * mcpRatio;
-                        }
-                    } else {
-                        if (sawInProgress) {
-                            break;
-                        }
-                        // Si es un titulo muy pequeno que termino en <100ms, comprobar si ya quedo registrado
-                        if (tid != 0 && MCP_GetTitleInfo(mcp, tid, titleCheck) == 0) {
-                            sawInProgress = true;
-                            break;
-                        }
-                        if (OSTicksToMilliseconds(OSGetSystemTime() - mcpStart) >= 1800) {
-                            break;
-                        }
+                if (abortSent) {
+                    if (OSTicksToMilliseconds(OSGetSystemTime() - abortTicks) >= 4000) {
+                        break;
                     }
-                } else if (pErr < 0) {
+                    OSSleepTicks(OSMillisecondsToTicks(30));
+                    continue;
+                }
+
+                MCPError pErr = MCP_InstallGetProgress(mcp, progBuf);
+                if (pErr == 0 && progBuf->inProgress != 0 && progBuf->sizeTotal > 0) {
+                    float mcpRatio = static_cast<float>(progBuf->sizeProgress) /
+                                     static_cast<float>(progBuf->sizeTotal);
+                    if (mcpRatio > 1.0f) mcpRatio = 1.0f;
+                    st.progress = baseProg + progSpan * mcpRatio;
+                }
+                OSSleepTicks(OSMillisecondsToTicks(30));
+            }
+
+            // 3. Evaluar el codigo de resultado REAL devuelto por el callback de IOSU MCP
+            if (ok && !outCancelled) {
+                int32_t finalErr = mcpData.err.load();
+                if (finalErr != 0) {
                     ok = false;
                     st.statusIsError = true;
-                    char ebuf[96];
-                    std::snprintf(ebuf, sizeof(ebuf),
-                                  wutlang::Tr("Error durante la instalacion (0x%08X)",
-                                              "Error during installation (0x%08X)"),
-                                  static_cast<unsigned int>(pErr));
+                    uint32_t uErr = static_cast<uint32_t>(finalErr);
+                    char ebuf[112];
+                    if (uErr == 0xFFFBF442u || uErr == 0xFFFBF441u || uErr == 0xFFFBF43Fu) {
+                        std::snprintf(ebuf, sizeof(ebuf),
+                                      wutlang::Tr("Faltan sigpatches o ticket invalido (0x%08X)",
+                                                  "Missing sigpatches or invalid ticket (0x%08X)"),
+                                      uErr);
+                        st.subStatusLine = wutlang::Tr("Copia 01_sigpatches.rpx en aroma/modules/setup/",
+                                                       "Copy 01_sigpatches.rpx to aroma/modules/setup/");
+                    } else if (uErr == 0xFFFBF440u) {
+                        std::snprintf(ebuf, sizeof(ebuf),
+                                      wutlang::Tr("Archivo .app/.h3 corrupto (0x%08X)",
+                                                  "Corrupt .app/.h3 file (0x%08X)"),
+                                      uErr);
+                        st.subStatusLine = wutlang::Tr("Vuelve a descargar o copiar el juego.",
+                                                       "Re-download or copy the game again.");
+                    } else if (uErr == 0xFFFBFFE4u) {
+                        std::snprintf(ebuf, sizeof(ebuf),
+                                      wutlang::Tr("Espacio insuficiente en destino (0x%08X)",
+                                                  "Not enough space on target (0x%08X)"),
+                                      uErr);
+                        st.subStatusLine = wutlang::Tr("Libera espacio en Disco USB o Memoria Consola.",
+                                                       "Free up space on USB Storage or Console NAND.");
+                    } else if (uErr == 0xFFFBF3E2u) {
+                        std::snprintf(ebuf, sizeof(ebuf),
+                                      wutlang::Tr("Faltan archivos en el paquete WUP (0x%08X)",
+                                                  "Missing files in WUP package (0x%08X)"),
+                                      uErr);
+                        st.subStatusLine = wutlang::Tr("Verifica que el juego este completo.",
+                                                       "Check that the game package is complete.");
+                    } else {
+                        std::snprintf(ebuf, sizeof(ebuf),
+                                      wutlang::Tr("Error de instalacion MCP (0x%08X)",
+                                                  "MCP install error (0x%08X)"),
+                                      uErr);
+                        if (tid != 0) {
+                            char tbuf[48];
+                            std::snprintf(tbuf, sizeof(tbuf), "TID: %016llX", static_cast<unsigned long long>(tid));
+                            st.subStatusLine = tbuf;
+                        }
+                    }
                     st.statusLine = ebuf;
-                    break;
                 }
-                OSSleepTicks(OSMillisecondsToTicks(40));
             }
         }
     }
 
-    // 2. Verificacion real post-instalacion: confirmar que el titulo quedo registrado en Wii U
-    if (ok && !outCancelled) {
-        OSSleepTicks(OSMillisecondsToTicks(150));
-        if (tid != 0) {
-            std::memset(titleCheck, 0, sizeof(MCPTitleListType));
-            MCPError verErr = MCP_GetTitleInfo(mcp, tid, titleCheck);
-            if (verErr < 0) {
-                ok = false;
-                st.statusIsError = true;
-                st.statusLine = wutlang::Tr("Fallo al registrar en Wii U (revisa sigpatches/ticket).",
-                                            "Failed to register on Wii U (check sigpatches/ticket).");
-                char tbuf[64];
-                std::snprintf(tbuf, sizeof(tbuf), "TID: %016llX  (0x%08X)",
-                              static_cast<unsigned long long>(tid),
-                              static_cast<unsigned int>(verErr));
-                st.subStatusLine = tbuf;
-            }
-        } else if (!sawInProgress) {
-            ok = false;
-            st.statusIsError = true;
-            st.statusLine = wutlang::Tr("MCP no pudo completar la instalacion.",
-                                        "MCP could not complete installation.");
-        }
-    }
-
-    MEMFreeToDefaultHeap(infoPreBuf);
     MEMFreeToDefaultHeap(infoBuf);
     MEMFreeToDefaultHeap(progBuf);
-    MEMFreeToDefaultHeap(titleCheck);
     MCP_Close(mcp);
     return ok;
 }
@@ -3566,7 +3594,7 @@ public:
                 ssize_t n = recvfrom(udpSock_, buf, sizeof(buf) - 1, 0,
                                      reinterpret_cast<sockaddr*>(&from), &fromLen);
                 if (n > 0 && std::strncmp(buf, "WIIU_FIND_CONSOLE", 17) == 0) {
-                    const char* reply = "WIIU_CONSOLE_HERE|2.0.8";
+                    const char* reply = "WIIU_CONSOLE_HERE|2.0.9";
                     sendto(udpSock_, reply, std::strlen(reply), 0,
                            reinterpret_cast<sockaddr*>(&from), fromLen);
                 }
